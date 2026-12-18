@@ -1,0 +1,72 @@
+use ravel::{Decimal, Serializer, Document, Error, to_value, from_value};
+
+fn round64(bits: u64) -> bool {
+    let value = f64::from_bits(bits);
+    let decimal = match Decimal::from_f64(value) { Ok(n) => n, _ => return false };
+    match decimal.as_f64() { Ok(v) => v.to_bits() == bits, _ => false }
+}
+
+fn round32(bits: u32) -> bool {
+    let value = f32::from_bits(bits);
+    let decimal = match Decimal::from_f32(value) { Ok(n) => n, _ => return false };
+    match decimal.as_f32() { Ok(v) => v.to_bits() == bits, _ => false }
+}
+
+fn parse64<const N: usize>(token: &[u8; N], bits: u64) -> bool {
+    let n = match Decimal::from_str(token) { Ok(n) => n, _ => return false };
+    match n.as_f64() { Ok(v) => v.to_bits() == bits, _ => false }
+}
+
+fn parse32<const N: usize>(token: &[u8; N], bits: u32) -> bool {
+    let n = match Decimal::from_str(token) { Ok(n) => n, _ => return false };
+    match n.as_f32() { Ok(v) => v.to_bits() == bits, _ => false }
+}
+
+fn boundary() -> u8 {
+    // Halfway above one. A single nonzero digit after a long run of zeros
+    // must change the rounding decision even outside the retained prefix.
+    let tie = b"1.00000000000000011102230246251565404236316680908203125";
+    if !parse64(tie, 4607182418800017408) { return 218; }
+    let mut token = [b'0'; 840];
+    let mut i = 0usize;
+    while i < 55 { token[i] = tie[i]; i += 1; }
+    let mut doc = Document::<1, 840>::new();
+    if let Err(_) = doc.serialize_number(&token, 840) { return 219; }
+    let exact: f64 = match from_value(&doc) { Ok(n) => n, _ => return 220 };
+    if exact.to_bits() != 4607182418800017408 { return 221; }
+    token[839] = b'1';
+    doc.clear();
+    if let Err(_) = doc.serialize_number(&token, 840) { return 222; }
+    let above: f64 = match from_value(&doc) { Ok(n) => n, _ => return 223 };
+    if above.to_bits() != 4607182418800017409 { return 224; }
+    if !parse32(b"1.000000059604644775390625", 1065353216) { return 225; }
+    if !parse32(b"1.000000059604644775390625000001", 1065353217) { return 226; }
+    if !parse32(b"1.000000178813934326171875", 1065353218) { return 227; }
+    if !parse64(b"-1e-9999999999999999999999", 9223372036854775808) { return 228; }
+    if !parse64(b"2.4703282292062327e-324", 0) || !parse64(b"2.4703282292062328e-324", 1) { return 229; }
+    let overflow = match Decimal::from_str(b"1.7976931348623159e308") { Ok(v) => v, _ => return 230 };
+    match overflow.as_f64() { Err(Error::Number) => {}, _ => return 231 }
+    let overflow = match Decimal::from_str(b"3.4028236e38") { Ok(v) => v, _ => return 232 };
+    match overflow.as_f32() { Err(Error::Number) => {}, _ => return 233 }
+    let mut small = Document::<1, 3>::new();
+    match to_value(&f32::from_bits(2143289344), &mut small) { Err(Error::Number) => {}, _ => return 234 }
+    if small.complete() { return 235; }
+    0
+}
+
+pub fn run() -> u8 {
+    let wide = [0u64, 9223372036854775808, 1, 2, 3, 4503599627370495, 4503599627370496,
+                4503599627370497, 4591870180066957722, 4607182418800017408,
+                4607182418800017409, 9218868437227405311, 18442240474082181119];
+    let mut i = 0usize;
+    while i < 13 { if !round64(wide[i]) { return 190 + i as u8; } i += 1; }
+    let single = [0u32, 2147483648, 1, 8388607, 8388608, 8388609, 1036831949, 1065353216, 2139095039];
+    i = 0;
+    while i < 9 { if !round32(single[i]) { return 204 + i as u8; } i += 1; }
+    let mut doc = Document::<4, 64>::new();
+    if let Err(_) = to_value(&(0.1f64, -2.5f32), &mut doc) { return 214; }
+    let pair: (f64, f32) = match from_value(&doc) { Ok(v) => v, _ => return 215 };
+    if pair.0.to_bits() != 4591870180066957722 || pair.1 != -2.5f32 { return 216; }
+    match Decimal::from_f64(f64::from_bits(9218868437227405312)) { Err(Error::Number) => {}, _ => return 217 }
+    boundary()
+}

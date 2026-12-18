@@ -267,6 +267,18 @@ impl<'a, const E: usize, const B: usize> Deserializer for ValueRef<'a, E, B> {
         Ok(text)
     }
 
+    fn as_f32(&self) -> Result<f32, Error> {
+        let node = self.node();
+        match node.kind { Kind::Number => {}, _ => return Err(Error::TypeMismatch) }
+        crate::float::read_f32(&self.doc.bytes, node.start, node.start + node.len)
+    }
+
+    fn as_f64(&self) -> Result<f64, Error> {
+        let node = self.node();
+        match node.kind { Kind::Number => {}, _ => return Err(Error::TypeMismatch) }
+        crate::float::read_f64(&self.doc.bytes, node.start, node.start + node.len)
+    }
+
     fn as_i128(&self) -> Result<i128, Error> {
         let node = self.node();
         match node.kind { Kind::Number => {}, _ => return Err(Error::TypeMismatch) }

@@ -180,6 +180,7 @@ pub trait Decode {
 }
 
 mod number;
+mod float;
 mod data;
 mod ser;
 mod de;

@@ -16,6 +16,20 @@ pub trait Deserializer {
     fn as_u64(&self) -> Result<u64, Error>;
     fn as_i64(&self) -> Result<i64, Error>;
 
+    fn as_f32(&self) -> Result<f32, Error> {
+        match crate::Decimal::deserialize(self) {
+            Ok(v) => v.as_f32(),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn as_f64(&self) -> Result<f64, Error> {
+        match crate::Decimal::deserialize(self) {
+            Ok(v) => v.as_f64(),
+            Err(e) => Err(e),
+        }
+    }
+
     fn as_i128(&self) -> Result<i128, Error> {
         match crate::Decimal::deserialize(self) {
             Ok(v) => v.as_i128(),

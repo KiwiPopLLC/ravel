@@ -1,0 +1,91 @@
+//! Convert a validated decimal to a rational, then round once at the
+//! requested binary precision. The f32 path never narrows a rounded f64.
+use super::{Big, Format};
+use crate::Error;
+
+fn rounded(mut a: Big, mut b: Big, sticky: bool, format: Format) -> Result<u64, Error> {
+    // Normalize a / b to [1, 2).
+    let mut exp = a.bits() - b.bits();
+    if exp >= 0 { b.shift(exp); } else { a.shift(-exp); }
+    if a.cmp(&b) < 0 { exp -= 1; a.mul_add(2, 0); }
+    if exp > format.bias { return Err(Error::Number); }
+    let min = 1 - format.bias;
+    let mut bits = format.fraction + 1;
+    if exp < min {
+        bits -= min - exp;
+        exp = min;
+    }
+    if bits < 0 { return Ok(0); }
+    if bits == 0 {
+        // The exact midpoint rounds to even zero.
+        return if a.cmp(&b) > 0 || sticky { Ok(1) } else { Ok(0) };
+    }
+    let mut significand = 0u64;
+    while bits > 0 {
+        significand <<= 1;
+        if a.cmp(&b) >= 0 { a.subtract(&b); significand += 1; }
+        a.mul_add(2, 0);
+        bits -= 1;
+    }
+    let cmp = a.cmp(&b);
+    if cmp > 0 || (cmp == 0 && (sticky || significand & 1 != 0)) { significand += 1; }
+    // The implicit leading bit contributes one exponent unit. A carry from
+    // rounding therefore crosses powers of two and the normal boundary.
+    let raw = (((exp - min) as u64) << (format.fraction as u32)) + significand;
+    if raw >= format.infinity { return Err(Error::Number); }
+    Ok(raw)
+}
+
+// Decimal and Document have already validated the complete token.
+pub(super) fn parse<const N: usize>(input: &[u8; N], start: usize, end: usize, format: Format)
+    -> Result<u64, Error>
+    requires { start < end }
+    requires { end ≤ N }
+{
+    if start >= end || end > N { return Err(Error::Number); }
+    if end - start > 1000000000 { return Err(Error::Capacity); }
+    let mut pos = start;
+    let mut sign = 0u64;
+    if input[pos] == b'-' { sign = format.sign; pos += 1; }
+    let mut point = false;
+    let mut scale = 0i64;
+    let mut digits = 0i64;
+    let mut sticky = false;
+    let mut a = Big::new(0);
+    while pos < end {
+        let byte = input[pos];
+        pos += 1;
+        if byte == b'e' || byte == b'E' { break; }
+        if byte == b'.' { point = true; continue; }
+        if point { scale -= 1; }
+        let digit = (byte - b'0') as u32;
+        if digit == 0 && digits == 0 { continue; }
+        // Every binary64 rounding boundary is a dyadic rational whose
+        // decimal significand has fewer than 800 digits. Any discarded
+        // nonzero suffix can therefore affect only an exact tie.
+        if digits < 800 {
+            a.mul_add(10, digit);
+            digits += 1;
+        } else {
+            scale += 1;
+            if digit != 0 { sticky = true; }
+        }
+    }
+    if digits == 0 { return Ok(sign); }
+    if pos < end {
+        let negative = input[pos] == b'-';
+        if negative || input[pos] == b'+' { pos += 1; }
+        let mut exponent = 0i64;
+        while pos < end {
+            if exponent < 2000000000 { exponent = exponent * 10 + (input[pos] - b'0') as i64; }
+            pos += 1;
+        }
+        if negative { scale -= exponent; } else { scale += exponent; }
+    }
+    let order = scale + digits - 1;
+    if order > 308 { return Err(Error::Number); }
+    if order < -324 { return Ok(sign); }
+    let mut b = Big::new(1);
+    if scale < 0 { b.pow10((-scale) as i32); } else { a.pow10(scale as i32); }
+    match rounded(a, b, sticky, format) { Ok(raw) => Ok(sign | raw), Err(e) => Err(e) }
+}
