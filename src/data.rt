@@ -270,18 +270,7 @@ impl<'a, const E: usize, const B: usize> Deserializer for ValueRef<'a, E, B> {
     fn as_i64(&self) -> Result<i64, Error> {
         let node = self.node();
         match node.kind { Kind::Number => {}, _ => return Err(Error::TypeMismatch) }
-        let start = node.start;
-        let end = start + node.len;
-        let negative = self.doc.bytes[start] == b'-';
-        let limit = if negative { 9223372036854775808u64 } else { 9223372036854775807u64 };
-        let from = if negative { start + 1 } else { start };
-        match magnitude(&self.doc.bytes, from, end, limit) {
-            Ok(v) => {
-                if v == 9223372036854775808 { return Ok(-9223372036854775807 - 1); }
-                if negative { Ok(-(v as i64)) } else { Ok(v as i64) }
-            }
-            Err(e) => Err(e),
-        }
+        crate::number::signed(&self.doc.bytes, node.start, node.start + node.len)
     }
 
     fn as_u64(&self) -> Result<u64, Error> {
@@ -295,6 +284,11 @@ impl<'a, const E: usize, const B: usize> ValueRef<'a, E, B> {
     pub fn is_null(&self) -> bool { match self.node().kind { Kind::Null => true, _ => false } }
     pub fn is_boolean(&self) -> bool { match self.node().kind { Kind::Bool => true, _ => false } }
     pub fn is_string(&self) -> bool { match self.node().kind { Kind::String => true, _ => false } }
+    pub fn as_number(&self) -> Result<crate::Decimal, Error> {
+        <crate::Decimal as crate::Deserialize>::deserialize(self)
+    }
+    pub fn is_i64(&self) -> bool { match self.as_i64() { Ok(_) => true, _ => false } }
+    pub fn is_u64(&self) -> bool { match self.as_u64() { Ok(_) => true, _ => false } }
     pub fn is_number(&self) -> bool { match self.node().kind { Kind::Number => true, _ => false } }
     pub fn is_array(&self) -> bool { match self.node().kind { Kind::Array => true, _ => false } }
     pub fn is_object(&self) -> bool { match self.node().kind { Kind::Object => true, _ => false } }

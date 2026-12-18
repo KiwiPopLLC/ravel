@@ -73,16 +73,6 @@ impl Deserialize for () {
     }
 }
 
-impl<A: Deserialize, B: Deserialize> Deserialize for (A, B) {
-    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
-        match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
-        if input.len() != 2 { return Err(Error::Index); }
-        let a: A = match input.element(0) { Ok(x) => x, Err(e) => return Err(e) };
-        let b: B = match input.element(1) { Ok(x) => x, Err(e) => return Err(e) };
-        Ok((a, b))
-    }
-}
-
 impl<T: Deserialize, X: Deserialize> Deserialize for Result<T, X> {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
         match input.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }

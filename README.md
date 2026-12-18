@@ -4,9 +4,9 @@ A format-independent serialization library for [Rattle](https://github.com/anthr
 
 ## Derive both directions
 
-Import the traits and derive macros together. The [compiled examples](tests/derive.rt) cover named structs, including simple generic parameters, and enums whose alternatives are either all unit variants or all single-payload variants.
+Import the traits and derive macros together. The [compiled examples](tests/derive.rt) cover named structs, including simple generic parameters, and enums. The [shape tests](tests/shapes.rt) show how to mix unit, newtype and named variants.
 
-```rust
+```rattle
 use ravel::{Serialize, Deserialize};
 
 #[derive(Serialize, Deserialize)]
@@ -16,11 +16,11 @@ enum State { Active, Paused }
 struct Item { id: u64, state: State }
 ```
 
-Field order determines write order. On read, fields are selected by name, unknown fields are ignored, and a required missing field or ambiguous name is an error. Unit variants use their names as strings. A single-payload variant such as `Count(3)` maps to a one-entry object like `{"Count":3}`. Unrecognized tags return `Error::UnknownVariant`. Encoded names may use up to 128 UTF-8 bytes.
+Field order determines write order. On read, fields are selected by name, unknown fields are ignored, and a required missing field or ambiguous name is an error. Unit variants use their names as strings. A single-payload variant such as `Count(3)` maps to a one-entry object like `{"Count":3}`. A named variant such as `Opened { id: Id(42), active: true }` maps to `{"Opened":{"id":42,"active":true}}`. A single-field tuple struct such as `struct Id(u32);` uses the inner value's representation. Unrecognized tags return `Error::UnknownVariant`. Encoded names may use up to 128 UTF-8 bytes.
 
 Use `record!` to define a struct with custom field mappings. Rattle Stage 0 rejects arbitrary attributes on ordinary derived fields, so these options are consumed by the enclosing macro.
 
-```rust
+```rattle
 ravel::record! {
     pub struct Client {
         #[ravel(rename = "currentItem")]
@@ -35,13 +35,13 @@ ravel::record! {
 }
 ```
 
-A default is evaluated only for a missing key. It never hides invalid input. A skipped field is omitted when serializing and initialized from the expression when reading, even if the input supplied a value. Use distinct wire names. For mixed enum shapes, tuples beyond pairs or custom validation, write the traits directly. Derived code needs `core::stringify!`, string length and byte access. The [bootstrap core](bootstrap/core/lib.rt) supplies them for these tests.
+A default is evaluated only for a missing key. It never hides invalid input. A skipped field is omitted when serializing and initialized from the expression when reading, even if the input supplied a value. Use distinct wire names. For variants with multiple unnamed fields or custom validation, write the traits directly. Derived code needs `core::stringify!`, string length and byte access. The [bootstrap core](bootstrap/core/lib.rt) supplies them for these tests.
 
 ## Serialize and deserialize
 
 Implement `Serialize::serialize` once for a type. A `Serializer` accepts scalars, sequences and maps. A struct calls `serialize_struct`, writes each `serialize_field`, then calls `end`. Implement `Deserialize::deserialize` to read named fields or sequence elements from a `Deserializer`. See [a custom struct with a full-width signed and unsigned field](tests/tree.rt) and [a visitor that accepts multiple shapes](tests/access.rt).
 
-```rust
+```rattle
 use ravel::{Document, Error, Optional, from_value, to_value};
 
 fn round_trip() -> Result<(i32, Optional<u8>), Error> {
@@ -52,9 +52,22 @@ fn round_trip() -> Result<(i32, Optional<u8>), Error> {
 }
 ```
 
-- Built-in mappings include unit, booleans, signed and unsigned integers through 64 bits, UTF-8 `Text`, pairs, `Optional<T>`, externally tagged `Result<T, X>`, byte arrays, `Sequence<T, N>` and ordered `Map<T, N>` with unique `Text` keys. Both collections hold copyable values. Any fixed array of serializable elements can be written. To read arrays of other element types, use `Sequence`.
+- Built-in mappings include unit, booleans, signed and unsigned integers through 64 bits, UTF-8 `Text`, tuples of 1 through 16 elements, `Optional<T>`, externally tagged `Result<T, X>`, byte arrays, `Sequence<T, N>` and ordered `Map<T, N>` with unique `Text` keys. Both collections hold copyable values. Any fixed array of serializable elements can be written. To read arrays of other element types, use `Sequence`.
 - `deserialize_any` dispatches to `Visitor`. `SeqAccess::next_element` and `MapAccess::next_entry` return typed values until `Optional::None`. The visitor decides how many entries to consume.
 - Integer reads reject fractional or exponent tokens and check the target range. `serialize_number` accepts an exact decimal representation with optional fraction and exponent. It preserves every digit, including numbers outside the 64-bit range.
+
+### Exact decimals
+
+`Decimal` owns up to 128 bytes of validated base-ten notation. Construct
+one with `Decimal::from_str(b"-2.050E+01")`, `from_slice(bytes, len)`,
+`from_i64` or `from_u64`. The type implements both serialization traits.
+Its `bytes()` and `len()` preserve the original spelling, including trailing
+zeros, exponent signs and values larger than a machine integer.
+
+`ValueRef::as_number` copies a number into a `Decimal`. Both types support
+`is_i64`, `is_u64`, `as_i64` and `as_u64`. These check the syntax and range
+of an integer without converting through floating point. Borrowed document
+numbers remain limited by the document's byte capacity.
 
 ## Borrow a tree
 
