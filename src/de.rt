@@ -1,0 +1,100 @@
+use crate::{Document, Error, Text, Kind, Optional};
+
+pub trait Deserialize {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error>;
+}
+
+pub trait Deserializer {
+    fn kind(&self) -> Kind;
+    fn len(&self) -> usize;
+    fn get<const N: usize>(&self, key: &[u8; N], len: usize) -> Result<Self, Error>;
+    fn get_index(&self, index: usize) -> Result<Self, Error>;
+    fn get_entry(&self, index: usize) -> Result<(Self, Self), Error>;
+    fn copy_to<const N: usize>(&self, output: &mut [u8; N]) -> Result<usize, Error>;
+    fn as_str(&self) -> Result<Text, Error>;
+    fn as_bool(&self) -> Result<bool, Error>;
+    fn as_u64(&self) -> Result<u64, Error>;
+    fn as_i64(&self) -> Result<i64, Error>;
+
+    fn deserialize_any<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        crate::visit::dispatch(self, visitor)
+    }
+
+    fn field<const N: usize, T: Deserialize>(&self, key: &[u8; N]) -> Result<T, Error> {
+        match self.get(key, N) {
+            Ok(v) => T::deserialize(&v),
+            Err(e) => Err(e),
+        }
+    }
+
+    fn element<T: Deserialize>(&self, index: usize) -> Result<T, Error> {
+        match self.get_index(index) {
+            Ok(v) => T::deserialize(&v),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+pub fn from_value<T: Deserialize, const E: usize, const B: usize>(
+    document: &Document<E, B>,
+) -> Result<T, Error> {
+    match document.root() {
+        Ok(root) => T::deserialize(&root),
+        Err(e) => Err(e),
+    }
+}
+
+impl<T: Deserialize> Deserialize for Optional<T> {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        if let Kind::Null = input.kind() { return Ok(Optional::None); }
+        match T::deserialize(input) {
+            Ok(it) => Ok(Optional::Some(it)),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl Deserialize for bool {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_bool() }
+}
+impl Deserialize for i64 {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_i64() }
+}
+impl Deserialize for u64 {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_u64() }
+}
+impl Deserialize for Text {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_str() }
+}
+
+impl Deserialize for () {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        match input.kind() { Kind::Null => Ok(()), _ => Err(Error::TypeMismatch) }
+    }
+}
+
+impl<A: Deserialize, B: Deserialize> Deserialize for (A, B) {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
+        if input.len() != 2 { return Err(Error::Index); }
+        let a: A = match input.element(0) { Ok(x) => x, Err(e) => return Err(e) };
+        let b: B = match input.element(1) { Ok(x) => x, Err(e) => return Err(e) };
+        Ok((a, b))
+    }
+}
+
+impl<T: Deserialize, X: Deserialize> Deserialize for Result<T, X> {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        match input.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
+        if input.len() != 1 { return Err(Error::TypeMismatch); }
+        match input.field(b"Ok") {
+            Ok(value) => return Ok(Ok(value)),
+            Err(Error::MissingKey) => {},
+            Err(e) => return Err(e),
+        }
+        match input.field(b"Err") {
+            Ok(value) => Ok(Err(value)),
+            Err(e) => Err(e),
+        }
+    }
+}

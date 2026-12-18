@@ -1,0 +1,64 @@
+//! Decimal text keeps precision and exponent spelling through a round trip.
+use crate::Error;
+
+fn digit(b: u8) -> bool
+    ensures { result ≡ true ↔ (48 ≤ b) × (b ≤ 57) }
+{
+    b >= b'0' && b <= b'9'
+}
+
+fn digits<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> usize {
+    let mut i = start;
+    while i < end && digit(bytes[i]) { i += 1; }
+    i
+}
+
+/// Scan one base-ten number from start. The error is a byte position.
+/// The caller decides which delimiters may follow the returned prefix.
+pub fn number_end<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> Result<usize, usize> {
+    if end > N || start > end { return Err(N); }
+    let mut i = start;
+    if i < end && bytes[i] == b'-' { i += 1; }
+    if i == end || !digit(bytes[i]) { return Err(i); }
+    if bytes[i] == b'0' {
+        i += 1;
+        if i < end && digit(bytes[i]) { return Err(i); }
+    } else {
+        i = digits(bytes, i, end);
+    }
+    if i < end && bytes[i] == b'.' {
+        i += 1;
+        if i == end || !digit(bytes[i]) { return Err(i); }
+        i = digits(bytes, i, end);
+    }
+    if i < end && (bytes[i] == b'e' || bytes[i] == b'E') {
+        i += 1;
+        if i < end && (bytes[i] == b'+' || bytes[i] == b'-') { i += 1; }
+        if i == end || !digit(bytes[i]) { return Err(i); }
+        i = digits(bytes, i, end);
+    }
+    Ok(i)
+}
+
+pub(crate) fn magnitude<const N: usize>(
+    bytes: &[u8; N], start: usize, end: usize, limit: u64,
+) -> Result<u64, Error> {
+    let mut i = start;
+    let mut n = 0u64;
+    while i < end {
+        let b = bytes[i];
+        if !digit(b) { return Err(Error::Number); }
+        let x = (b - b'0') as u64;
+        if n > (limit - x) / 10 { return Err(Error::Number); }
+        n = n * 10 + x;
+        i += 1;
+    }
+    Ok(n)
+}
+
+pub(crate) fn decimal(out: &mut [u8; 20], at: usize, n: u64) -> usize {
+    let mut i = at;
+    if n >= 10 { i = decimal(out, at, n / 10); }
+    out[i] = b'0' + (n % 10) as u8;
+    i + 1
+}

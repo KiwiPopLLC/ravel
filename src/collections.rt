@@ -1,0 +1,120 @@
+//! Variable-length typed collections with caller-selected upper bounds.
+use crate::{Optional, Text, Error, Serialize, Serializer, Deserialize, Deserializer, Kind};
+
+#[derive(Copy)]
+pub struct Sequence<T, const N: usize> {
+    values: [Optional<T>; N],
+    len: usize,
+}
+
+impl<T: core::Copy, const N: usize> Sequence<T, N> {
+    pub fn new() -> Self { Sequence { values: [Optional::None; N], len: 0 } }
+    pub fn len(&self) -> usize { self.len }
+    pub fn push(&mut self, item: T) -> Result<(), Error> {
+        if self.len == N { return Err(Error::Capacity); }
+        self.values[self.len] = Optional::Some(item);
+        self.len += 1;
+        Ok(())
+    }
+    pub fn get(&self, index: usize) -> Result<&T, Error> {
+        if index >= self.len { return Err(Error::Index); }
+        match &self.values[index] {
+            Optional::Some(x) => Ok(x),
+            Optional::None => Err(Error::Index),
+        }
+    }
+}
+
+impl<T: Serialize + core::Copy, const N: usize> Serialize for Sequence<T, N> {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        if let Err(e) = s.serialize_seq() { return Err(e); }
+        let mut i = 0usize;
+        while i < self.len {
+            let item = match self.get(i) { Ok(v) => v, Err(e) => return Err(e) };
+            if let Err(e) = s.serialize_element(item) { return Err(e); }
+            i += 1;
+        }
+        s.end()
+    }
+}
+
+impl<T: Deserialize + core::Copy, const N: usize> Deserialize for Sequence<T, N> {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
+        if input.len() > N { return Err(Error::Capacity); }
+        let mut out = Sequence::<T, N>::new();
+        while out.len() < input.len() {
+            let item = match input.element(out.len()) { Ok(v) => v, Err(e) => return Err(e) };
+            if let Err(e) = out.push(item) { return Err(e); }
+        }
+        Ok(out)
+    }
+}
+
+impl<const N: usize> Deserialize for [u8; N] {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
+        if input.len() != N { return Err(Error::Index); }
+        let mut bytes = [0u8; N];
+        let mut i = 0usize;
+        while i < N {
+            bytes[i] = match input.element(i) { Ok(v) => v, Err(e) => return Err(e) };
+            i += 1;
+        }
+        Ok(bytes)
+    }
+}
+
+#[derive(Copy)]
+pub struct Map<T, const N: usize> {
+    entries: Sequence<(Text, T), N>,
+}
+
+impl<T: core::Copy, const N: usize> Map<T, N> {
+    pub fn new() -> Self { Map { entries: Sequence::new() } }
+    pub fn len(&self) -> usize { self.entries.len() }
+
+    pub fn get(&self, key: &Text) -> Result<&T, Error> {
+        let mut i = 0usize;
+        while i < self.len() {
+            let pair = match self.entries.get(i) { Ok(v) => v, Err(e) => return Err(e) };
+            if pair.0.same(key) { return Ok(&pair.1); }
+            i += 1;
+        }
+        Err(Error::MissingKey)
+    }
+
+    pub fn insert(&mut self, key: Text, value: T) -> Result<(), Error> {
+        if let Ok(_) = self.get(&key) { return Err(Error::DuplicateKey); }
+        self.entries.push((key, value))
+    }
+}
+
+impl<T: Serialize + core::Copy, const N: usize> Serialize for Map<T, N> {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        if let Err(e) = s.serialize_map() { return Err(e); }
+        let mut i = 0usize;
+        while i < self.len() {
+            let pair = match self.entries.get(i) { Ok(v) => v, Err(e) => return Err(e) };
+            if let Err(e) = pair.0.serialize(s) { return Err(e); }
+            if let Err(e) = pair.1.serialize(s) { return Err(e); }
+            i += 1;
+        }
+        s.end()
+    }
+}
+
+impl<T: Deserialize + core::Copy, const N: usize> Deserialize for Map<T, N> {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        match input.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
+        if input.len() > N { return Err(Error::Capacity); }
+        let mut map = Map::<T, N>::new();
+        while map.len() < input.len() {
+            let pair = match input.get_entry(map.len()) { Ok(v) => v, Err(e) => return Err(e) };
+            let key = match Text::deserialize(&pair.0) { Ok(v) => v, Err(e) => return Err(e) };
+            let item = match T::deserialize(&pair.1) { Ok(v) => v, Err(e) => return Err(e) };
+            if let Err(e) = map.insert(key, item) { return Err(e); }
+        }
+        Ok(map)
+    }
+}

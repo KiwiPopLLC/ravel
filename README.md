@@ -1,8 +1,37 @@
 # Ravel
 
-A bounded, format-independent serialization library for [Rattle](https://github.com/anthropics/rattle). The [reference schema](src/record.rt) and [round-trip tests](tests/main.rt) show how to share one field mapping with [Ravel JSON](https://github.com/KiwiPopLLC/ravel-json).
+A format-independent serialization library for [Rattle](https://github.com/anthropics/rattle), inspired by [Serde’s data model](https://serde.rs/data-model.html). Ravel owns no runtime, allocator or I/O. [Ravel JSON](https://github.com/KiwiPopLLC/ravel-json) is one format adapter.
 
-## Mapping a type
+## Serialize and deserialize
+
+Implement `Serialize::serialize` once for a type. A `Serializer` accepts scalars, sequences and maps. A struct calls `serialize_struct`, writes each `serialize_field`, then calls `end`. Implement `Deserialize::deserialize` to read named fields or sequence elements from a `Deserializer`. See [a custom struct with a full-width signed and unsigned field](tests/tree.rt) and [a visitor that accepts multiple shapes](tests/access.rt).
+
+```rust
+use ravel::{Document, Error, Optional, from_value, to_value};
+
+fn round_trip() -> Result<(i32, Optional<u8>), Error> {
+    let mut document = Document::<8, 32>::new();
+    let pair = (-3i32, Optional::Some(255u8));
+    if let Err(e) = to_value(&pair, &mut document) { return Err(e); }
+    from_value(&document)
+}
+```
+
+- Built-in mappings include unit, booleans, signed and unsigned integers through 64 bits, UTF-8 `Text`, pairs, `Optional<T>`, externally tagged `Result<T, X>`, byte arrays, `Sequence<T, N>` and ordered `Map<T, N>` with unique `Text` keys. Both collections hold copyable values. Any fixed array of serializable elements can be written. To read arrays of other element types, use `Sequence`.
+- `deserialize_any` dispatches to `Visitor`. `SeqAccess::next_element` and `MapAccess::next_entry` return typed values until `Optional::None`. The visitor decides how many entries to consume.
+- Integer reads reject fractional or exponent tokens and check the target range. `serialize_number` accepts an exact decimal representation with optional fraction and exponent. It preserves every digit, including numbers outside the 64-bit range.
+
+## Borrow a tree
+
+`Document<E, B>` is caller-owned storage. Each scalar costs one of the `E` event slots. Each array or object costs two plus its contents, including a string per key. The `B` bytes hold all decoded strings, keys and decimal spellings together. There is no separate depth limit. Choose capacities to fit the stack. `to_value` resets the document on entry and clears it on failure. Direct calls on the serializer may leave an unfinished document. Call `clear` before retrying.
+
+`root()` returns a borrowed `ValueRef` only for a complete tree. Import `Deserializer` for `get`, `get_index`, `get_entry`, `as_bool`, `as_i64`, `as_u64`, `as_str` and `copy_to`. The last method copies strings or numbers into an arbitrary caller buffer. Only `Text` and `as_str` apply the 128-byte string limit. Objects preserve repeated keys and insertion order. A named lookup rejects ambiguous matches with `Error::DuplicateKey`.
+
+For linear scans use `children()`, which yields array elements or alternating object keys and values, skipping entire subtrees in constant time. Indexed lookup scans preceding entries, so repeated indexed reads, including typed collection decoding, can take quadratic time. Serialize a view directly to copy or re-encode just that subtree without recursion.
+
+This bootstrap API uses manual trait implementations. It has no derive macros, binary floating-point conversions, 128-bit integer conversions or automatic borrowing into typed fields. Machine-sized integers assume the x86-64 test target.
+
+## Original object API
 
 Implement `Encode::encode(&self)` to build an owned `Object` with `put`, and `Decode::decode(&Object)` to check the fields returned by `get`. Decoding borrows the object. The returned record owns its data, so it can outlive the object. Ravel uses fixed arrays and has no I/O or runtime dependency.
 

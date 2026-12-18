@@ -1,0 +1,94 @@
+use ravel::{Deserialize, Serializer, Deserializer, Visitor, SeqAccess, MapAccess, Optional, Text, Document, Error, to_value};
+
+struct Total {}
+
+impl Visitor<i32> for Total {
+    fn visit_number<D: Deserializer>(&mut self, input: &D) -> Result<i32, Error> {
+        i32::deserialize(input)
+    }
+
+    fn visit_seq<D: Deserializer>(&mut self, seq: &mut SeqAccess<'_, D>) -> Result<i32, Error> {
+        let mut total = 0i32;
+        while seq.size_hint() != 0 {
+            let item: Result<Optional<i32>, Error> = seq.next_element();
+            match item {
+                Ok(Optional::Some(v)) => total += v,
+                _ => return Err(Error::Index),
+            }
+        }
+        Ok(total)
+    }
+
+    fn visit_map<D: Deserializer>(&mut self, map: &mut MapAccess<'_, D>) -> Result<i32, Error> {
+        let mut total = 0i32;
+        loop {
+            let item: Result<Optional<(Text, i32)>, Error> = map.next_entry();
+            match item {
+                Ok(Optional::Some(pair)) => total += pair.1,
+                Ok(Optional::None) => return Ok(total),
+                Err(e) => return Err(e),
+            }
+        }
+    }
+}
+
+pub fn test() -> u8 {
+    let mut doc = Document::<8, 32>::new();
+    let mut sum = Total {};
+    if let Err(_) = doc.serialize_map() { return 60; }
+    match doc.serialize_unit() { Err(Error::TypeMismatch) => {}, _ => return 61 }
+    if let Err(_) = doc.serialize_field(b"a", &7i32) { return 62; }
+    if let Err(_) = doc.serialize_str(b"a", 1) { return 63; }
+    if let Ok(_) = doc.end() { return 64; }
+    if let Err(_) = doc.serialize_i64(-12) { return 65; }
+    if let Err(_) = doc.end() { return 66; }
+    match doc.serialize_unit() { Err(Error::Trailing) => {}, _ => return 67 }
+    let root = match doc.root() { Ok(v) => v, Err(_) => return 68 };
+    match root.get(b"a", 1) { Err(Error::DuplicateKey) => {}, _ => return 69 }
+    let n: i32 = match root.deserialize_any(&mut sum) { Ok(v) => v, Err(_) => return 70 };
+    if n != -5 { return 71; }
+
+    if let Err(_) = to_value(&[11i8, -5, 7], &mut doc) { return 72; }
+    let array = match doc.root() { Ok(v) => v, Err(_) => return 73 };
+    let m: i32 = match array.deserialize_any(&mut sum) { Ok(v) => v, Err(_) => return 74 };
+    if m != 13 { return 75; }
+    let first = match array.get_index(0) { Ok(v) => v, Err(_) => return 76 };
+    let scalar: i32 = match first.deserialize_any(&mut sum) { Ok(v) => v, Err(_) => return 77 };
+    if scalar != 11 { return 78; }
+
+    match to_value(&[true; 7], &mut doc) { Err(Error::Capacity) => {}, _ => return 79 }
+    if doc.complete() { return 80; }
+    match doc.serialize_number(b"-12.0e+09", 9) { Ok(()) => {}, _ => return 81 }
+    let number = match doc.root() { Ok(v) => v, Err(_) => return 82 };
+    if number.len() != 9 || !number.equals(b"-12.0e+09", 9) { return 83; }
+    if let Ok(_) = number.as_i64() { return 84; }
+    doc.clear();
+    if let Ok(_) = doc.serialize_number(b"1e-", 3) { return 85; }
+    if let Ok(_) = doc.serialize_number(b"01", 2) { return 86; }
+    if let Ok(_) = doc.serialize_str(&[0xc0u8, 0x80], 2) { return 87; }
+    if let Err(_) = doc.serialize_number(b"18446744073709551616", 20) { return 88; }
+    let overflow = match doc.root() { Ok(v) => v, Err(_) => return 89 };
+    if let Ok(_) = overflow.as_u64() { return 90; }
+    collections()
+}
+
+fn collections() -> u8 {
+    let mut doc = Document::<16, 64>::new();
+    let key = match Text::from_bytes(b"items", 5) { Ok(k) => k, Err(_) => return 91 };
+    let mut data = ravel::Map::<[u8; 3], 2>::new();
+    if let Err(_) = data.insert(key, [1, 2, 255]) { return 92; }
+    if let Ok(_) = data.insert(key, [0; 3]) { return 93; }
+    if let Err(_) = to_value(&data, &mut doc) { return 94; }
+    let decoded: ravel::Map<ravel::Sequence<u8, 4>, 1> = match ravel::from_value(&doc) {
+        Ok(v) => v, Err(_) => return 95,
+    };
+    let values = match decoded.get(&key) { Ok(v) => v, Err(_) => return 96 };
+    if values.len() != 3 { return 97; }
+    if let Err(_) = to_value(&decoded, &mut doc) { return 98; }
+    let back: ravel::Map<[u8; 3], 1> = match ravel::from_value(&doc) {
+        Ok(v) => v, Err(_) => return 99,
+    };
+    let bytes = match back.get(&key) { Ok(v) => v, Err(_) => return 100 };
+    if bytes[0] != 1 || bytes[1] != 2 || bytes[2] != 255 { return 101; }
+    0
+}

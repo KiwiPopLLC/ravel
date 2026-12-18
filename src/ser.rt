@@ -1,0 +1,133 @@
+//! Each value contributes one scalar or one balanced compound to a serializer.
+use crate::{Error, Text, Document};
+use crate::number::decimal;
+
+pub trait Serialize {
+    fn serialize<S: Serializer>(&self, serializer: &mut S) -> Result<(), Error>;
+}
+
+pub trait Serializer {
+    fn serialize_unit(&mut self) -> Result<(), Error>;
+    fn serialize_bool(&mut self, value: bool) -> Result<(), Error>;
+    fn serialize_str<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), Error>;
+    fn serialize_number<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), Error>;
+    fn serialize_seq(&mut self) -> Result<(), Error>;
+    fn serialize_map(&mut self) -> Result<(), Error>;
+    fn end(&mut self) -> Result<(), Error>;
+
+    fn serialize_i64(&mut self, value: i64) -> Result<(), Error> {
+        let mut buf = [0u8; 20];
+        let n = if value < 0 {
+            buf[0] = b'-';
+            decimal(&mut buf, 1, (-(value + 1)) as u64 + 1)
+        } else {
+            decimal(&mut buf, 0, value as u64)
+        };
+        self.serialize_number(&buf, n)
+    }
+
+    fn serialize_u64(&mut self, value: u64) -> Result<(), Error> {
+        let mut buf = [0u8; 20];
+        let n = decimal(&mut buf, 0, value);
+        self.serialize_number(&buf, n)
+    }
+
+    fn serialize_field<const N: usize, T: Serialize>(&mut self, key: &[u8; N], value: &T) -> Result<(), Error> {
+        if let Err(e) = self.serialize_str(key, N) { return Err(e); }
+        value.serialize(self)
+    }
+
+    fn serialize_element<T: Serialize>(&mut self, value: &T) -> Result<(), Error> {
+        value.serialize(self)
+    }
+
+    fn serialize_unit_variant<const N: usize>(&mut self, variant: &[u8; N]) -> Result<(), Error> {
+        self.serialize_str(variant, N)
+    }
+
+    fn serialize_newtype_variant<const N: usize, T: Serialize>(
+        &mut self, variant: &[u8; N], value: &T,
+    ) -> Result<(), Error> {
+        if let Err(e) = self.serialize_map() { return Err(e); }
+        if let Err(e) = self.serialize_field(variant, value) { return Err(e); }
+        self.end()
+    }
+
+    fn serialize_struct(&mut self) -> Result<(), Error> { self.serialize_map() }
+    fn serialize_tuple(&mut self) -> Result<(), Error> { self.serialize_seq() }
+}
+
+pub fn to_value<T: Serialize, const E: usize, const B: usize>(
+    value: &T, output: &mut Document<E, B>,
+) -> Result<(), Error> {
+    output.clear();
+    if let Err(e) = value.serialize(output) {
+        output.clear();
+        return Err(e);
+    }
+    if !output.complete() {
+        output.clear();
+        return Err(Error::Unbalanced);
+    }
+    Ok(())
+}
+
+#[derive(Copy)]
+pub enum Optional<T> { None, Some(T) }
+impl<T: Serialize> Serialize for Optional<T> {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        match self {
+            Optional::Some(it) => it.serialize(s),
+            Optional::None => s.serialize_unit(),
+        }
+    }
+}
+
+impl Serialize for bool {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> { s.serialize_bool(*self) }
+}
+impl Serialize for i64 {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> { s.serialize_i64(*self) }
+}
+impl Serialize for u64 {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> { s.serialize_u64(*self) }
+}
+impl Serialize for Text {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        s.serialize_str(self.bytes(), self.len())
+    }
+}
+
+impl Serialize for () {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> { s.serialize_unit() }
+}
+
+impl<A: Serialize, B: Serialize> Serialize for (A, B) {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        if let Err(e) = s.serialize_tuple() { return Err(e); }
+        if let Err(e) = s.serialize_element(&self.0) { return Err(e); }
+        if let Err(e) = s.serialize_element(&self.1) { return Err(e); }
+        s.end()
+    }
+}
+
+impl<T: Serialize, const N: usize> Serialize for [T; N] {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        if let Err(e) = s.serialize_seq() { return Err(e); }
+        let mut i = 0usize;
+        while i < N {
+            if let Err(e) = s.serialize_element(&self[i]) { return Err(e); }
+            i += 1;
+        }
+        s.end()
+    }
+}
+
+impl<T: Serialize, X: Serialize> Serialize for Result<T, X> {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        match self {
+            Ok(value) => s.serialize_newtype_variant(b"Ok", value),
+            Err(value) => s.serialize_newtype_variant(b"Err", value),
+        }
+    }
+}
