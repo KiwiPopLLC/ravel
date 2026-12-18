@@ -1,0 +1,175 @@
+//! Bounded, format-independent objects. A typed record maps to fields once.
+//! A format adapter only needs the three value variants below.
+mod record;
+pub use record::Record;
+
+pub enum Error {
+    Index,
+    Capacity,
+    InvalidUtf8(usize),
+    Unbalanced,
+    Duplicate(Text),
+    Missing(Text),
+    WrongType(Text),
+}
+
+/// Return the first offending byte, or len for a valid prefix. Truncated
+/// sequences return the lead byte's position.
+pub fn utf8_error<const N: usize>(bytes: &[u8; N], len: usize) -> usize
+    requires { len ≤ N }
+    ensures { result ≤ len }
+{
+    if len > N { return N; }
+    let mut i = 0usize;
+    while i < len {
+        let first = bytes[i];
+        if first < 128 {
+            i += 1;
+        } else {
+            if first < 194 || first > 244 { return i; }
+            let width = if first < 224 { 2usize } else if first < 240 { 3usize } else { 4usize };
+            if width > len - i { return i; }
+            let next = bytes[i + 1];
+            if (first == 224 && next < 160) || (first == 237 && next >= 160)
+                || (first == 240 && next < 144) || (first == 244 && next >= 144) {
+                return i + 1;
+            }
+            let mut j = 1usize;
+            while j < width {
+                if bytes[i + j] < 128 || bytes[i + j] > 191 { return i + j; }
+                j += 1;
+            }
+            i += width;
+        }
+    }
+    len
+}
+
+#[derive(Copy)]
+pub struct Text {
+    bytes: [u8; 128],
+    len: usize,
+}
+
+impl Text {
+    pub fn from_bytes<const N: usize>(bytes: &[u8; N], len: usize) -> Result<Text, Error> {
+        if len > N || len > 128 { return Err(Error::Capacity); }
+        let at = utf8_error(bytes, len);
+        if at != len { return Err(Error::InvalidUtf8(at)); }
+        let mut value = Text { bytes: [0u8; 128], len };
+        let mut i = 0usize;
+        while i < len {
+            value.bytes[i] = bytes[i];
+            i += 1;
+        }
+        Ok(value)
+    }
+
+    pub fn len(&self) -> usize { self.len }
+    pub fn bytes(&self) -> &[u8; 128] { &self.bytes }
+
+    pub fn same(&self, right: &Text) -> bool {
+        if self.len != right.len { return false; }
+        let mut i = 0usize;
+        while i < self.len {
+            if self.bytes[i] != right.bytes[i] { return false; }
+            i += 1;
+        }
+        true
+    }
+}
+
+#[derive(Copy)]
+pub enum Token { Integer(i32), Open, Close }
+
+/// A list of signed integers and lists. The outer brackets are implicit.
+#[derive(Copy)]
+pub struct List {
+    tokens: [Token; 64],
+    len: usize,
+    depth: usize,
+}
+
+impl List {
+    pub fn new() -> List {
+        List { tokens: [Token::Open; 64], len: 0, depth: 0 }
+    }
+
+    pub fn push(&mut self, token: Token) -> Result<(), Error> {
+        if self.len == 64 { return Err(Error::Capacity); }
+        match token {
+            Token::Open => self.depth += 1,
+            Token::Close => {
+                if self.depth == 0 { return Err(Error::Unbalanced); }
+                self.depth -= 1;
+            }
+            Token::Integer(_) => {}
+        }
+        self.tokens[self.len] = token;
+        self.len += 1;
+        Ok(())
+    }
+
+    pub fn len(&self) -> usize { self.len }
+    pub fn at(&self, i: usize) -> Result<Token, Error> {
+        if i < self.len { Ok(self.tokens[i]) } else { Err(Error::Index) }
+    }
+}
+
+#[derive(Copy)]
+pub enum Value { String(Text), Integer(i32), List(List) }
+
+#[derive(Copy)]
+pub enum Field { Empty, Named(Text, Value) }
+
+pub struct Object {
+    fields: [Field; 8],
+    len: usize,
+}
+
+impl Object {
+    pub fn new() -> Object { Object { fields: [Field::Empty; 8], len: 0 } }
+    pub fn len(&self) -> usize { self.len }
+
+    pub fn field(&self, i: usize) -> Result<&Field, Error> {
+        if i < self.len { Ok(&self.fields[i]) } else { Err(Error::Index) }
+    }
+
+    fn index(&self, key: &Text) -> usize {
+        let mut i = 0usize;
+        while i < self.len {
+            if let Field::Named(k, _) = &self.fields[i] {
+                if k.same(key) { return i; }
+            }
+            i += 1;
+        }
+        self.len
+    }
+
+    pub fn put(&mut self, key: Text, value: Value) -> Result<(), Error> {
+        if self.index(&key) != self.len { return Err(Error::Duplicate(key)); }
+        if self.len == 8 { return Err(Error::Capacity); }
+        if let Value::List(list) = &value {
+            if list.depth != 0 { return Err(Error::Unbalanced); }
+        }
+        self.fields[self.len] = Field::Named(key, value);
+        self.len += 1;
+        Ok(())
+    }
+
+    pub fn get(&self, key: Text) -> Result<Value, Error> {
+        let i = self.index(&key);
+        if i < self.len {
+            if let Field::Named(_, value) = &self.fields[i] { return Ok(*value); }
+        }
+        Err(Error::Missing(key))
+    }
+}
+
+pub trait Encode {
+    fn encode(&self) -> Result<Object, Error>;
+}
+
+pub trait Decode {
+    fn decode(input: &Object) -> Result<Self, Error>;
+}
