@@ -1,0 +1,38 @@
+use ravel::{Decimal, Document, Error, Deserializer, Serialize, Deserialize, to_value, from_value};
+
+const MAX: u128 = 340282366920938463463374607431768211455;
+const HIGH: i128 = 170141183460469231731687303715884105727;
+
+#[derive(Serialize, Deserialize)]
+struct Wide { small: i128, big: u128, positive: i128 }
+
+pub fn run() -> u8 {
+    let low = -HIGH - 1;
+    let value = Wide { small: low, big: MAX, positive: HIGH };
+    let mut doc = Document::<8, 160>::new();
+    if let Err(_) = to_value(&value, &mut doc) { return 170; }
+    let back: Wide = match from_value(&doc) { Ok(v) => v, Err(_) => return 171 };
+    if back.small != low || back.big != MAX || back.positive != HIGH { return 172; }
+    let root = match doc.root() { Ok(v) => v, Err(_) => return 173 };
+    let big = match root.get(b"big", 3) { Ok(v) => v, Err(_) => return 174 };
+    if big.is_i128() || !big.is_u128() || big.is_u64() { return 175; }
+    let above = match Decimal::from_str(b"340282366920938463463374607431768211456") {
+        Ok(v) => v, Err(_) => return 176,
+    };
+    match above.as_u128() { Err(Error::Number) => {}, _ => return 177 }
+    let below = match Decimal::from_str(b"-170141183460469231731687303715884105729") {
+        Ok(v) => v, Err(_) => return 178,
+    };
+    if below.is_i128() || below.is_u128() { return 179; }
+    let neg = Decimal::from_i128(-1);
+    if neg.is_u128() || !neg.is_i128() { return 180; }
+    let zero = Decimal::from_u128(0);
+    if zero.len() != 1 || zero.bytes()[0] != 48 { return 181; }
+    let over = Decimal::from_u128(HIGH as u128 + 1);
+    if over.is_i128() || !over.is_u128() { return 182; }
+    match Decimal::from_str(b"1e2") { Ok(v) => if v.is_u128() || v.is_i128() { return 183; }, _ => return 184 }
+    let mut short = Document::<1, 38>::new();
+    match to_value(&MAX, &mut short) { Err(Error::Capacity) => {}, _ => return 185 }
+    if short.complete() { return 186; }
+    0
+}

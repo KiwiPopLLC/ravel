@@ -267,6 +267,18 @@ impl<'a, const E: usize, const B: usize> Deserializer for ValueRef<'a, E, B> {
         Ok(text)
     }
 
+    fn as_i128(&self) -> Result<i128, Error> {
+        let node = self.node();
+        match node.kind { Kind::Number => {}, _ => return Err(Error::TypeMismatch) }
+        crate::number::signed_wide(&self.doc.bytes, node.start, node.start + node.len)
+    }
+
+    fn as_u128(&self) -> Result<u128, Error> {
+        let node = self.node();
+        match node.kind { Kind::Number => {}, _ => return Err(Error::TypeMismatch) }
+        crate::number::wide(&self.doc.bytes, node.start, node.start + node.len, crate::number::U128_MAX)
+    }
+
     fn as_i64(&self) -> Result<i64, Error> {
         let node = self.node();
         match node.kind { Kind::Number => {}, _ => return Err(Error::TypeMismatch) }
@@ -287,6 +299,8 @@ impl<'a, const E: usize, const B: usize> ValueRef<'a, E, B> {
     pub fn as_number(&self) -> Result<crate::Decimal, Error> {
         <crate::Decimal as crate::Deserialize>::deserialize(self)
     }
+    pub fn is_i128(&self) -> bool { match self.as_i128() { Ok(_) => true, _ => false } }
+    pub fn is_u128(&self) -> bool { match self.as_u128() { Ok(_) => true, _ => false } }
     pub fn is_i64(&self) -> bool { match self.as_i64() { Ok(_) => true, _ => false } }
     pub fn is_u64(&self) -> bool { match self.as_u64() { Ok(_) => true, _ => false } }
     pub fn is_number(&self) -> bool { match self.node().kind { Kind::Number => true, _ => false } }

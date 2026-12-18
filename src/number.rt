@@ -78,6 +78,65 @@ pub(crate) fn signed<const N: usize>(bytes: &[u8; N], start: usize, end: usize) 
     }
 }
 
+pub(crate) const U128_MAX: u128 = 340282366920938463463374607431768211455;
+const I128_MAX: i128 = 170141183460469231731687303715884105727;
+
+// Check before multiplying, including the last digit of the largest value.
+pub(crate) fn wide<const N: usize>(
+    bytes: &[u8; N], start: usize, end: usize, limit: u128,
+) -> Result<u128, Error> {
+    if start >= end || end > N { return Err(Error::Number); }
+    let high = limit / 10;
+    let last = (limit % 10) as u8;
+    let mut i = start;
+    let mut n = 0u128;
+    while i < end {
+        let b = bytes[i];
+        if !digit(b) { return Err(Error::Number); }
+        let d = b - b'0';
+        if n > high || (n == high && d > last) { return Err(Error::Number); }
+        n = n * 10 + d as u128;
+        i += 1;
+    }
+    Ok(n)
+}
+
+pub(crate) fn signed_wide<const N: usize>(
+    bytes: &[u8; N], start: usize, end: usize,
+) -> Result<i128, Error> {
+    if start >= end || end > N { return Err(Error::Number); }
+    let min_magnitude = I128_MAX as u128 + 1;
+    let neg = bytes[start] == b'-';
+    let from = if neg { start + 1 } else { start };
+    let limit = if neg { min_magnitude } else { I128_MAX as u128 };
+    match wide(bytes, from, end, limit) {
+        Ok(v) => {
+            if v == min_magnitude { return Ok(-I128_MAX - 1); }
+            if neg { Ok(-(v as i128)) } else { Ok(v as i128) }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+fn format_wide(mut v: u128, neg: bool) -> Decimal {
+    // A u128 needs at most 39 digits. Write from the end, then shift once.
+    let mut out = Decimal { bytes: [0u8; 128], len: 0 };
+    let mut at = 40usize;
+    loop {
+        at -= 1;
+        out.bytes[at] = b'0' + (v % 10) as u8;
+        v /= 10;
+        if v == 0 { break; }
+    }
+    if neg { at -= 1; out.bytes[at] = b'-'; }
+    while at < 40 {
+        out.bytes[out.len] = out.bytes[at];
+        at += 1;
+        out.len += 1;
+    }
+    out
+}
+
 /// Owned validated decimal spelling. Keep fractions and exponents exact.
 #[derive(Copy)]
 pub struct Decimal { bytes: [u8; 128], len: usize }
@@ -97,6 +156,12 @@ impl Decimal {
 
     pub fn from_str<const N: usize>(input: &[u8; N]) -> Result<Decimal, Error> {
         Decimal::from_slice(input, N)
+    }
+
+    pub fn from_u128(value: u128) -> Decimal { format_wide(value, false) }
+    pub fn from_i128(value: i128) -> Decimal {
+        if value >= 0 { return Decimal::from_u128(value as u128); }
+        format_wide((-(value + 1)) as u128 + 1, true)
     }
 
     pub fn from_u64(value: u64) -> Decimal {
@@ -122,6 +187,10 @@ impl Decimal {
     pub fn len(&self) -> usize { self.len }
     pub fn as_i64(&self) -> Result<i64, Error> { signed(&self.bytes, 0, self.len) }
     pub fn as_u64(&self) -> Result<u64, Error> { magnitude(&self.bytes, 0, self.len, 18446744073709551615) }
+    pub fn as_u128(&self) -> Result<u128, Error> { wide(&self.bytes, 0, self.len, U128_MAX) }
+    pub fn as_i128(&self) -> Result<i128, Error> { signed_wide(&self.bytes, 0, self.len) }
+    pub fn is_u128(&self) -> bool { match self.as_u128() { Ok(_) => true, _ => false } }
+    pub fn is_i128(&self) -> bool { match self.as_i128() { Ok(_) => true, _ => false } }
     pub fn is_i64(&self) -> bool { match self.as_i64() { Ok(_) => true, _ => false } }
     pub fn is_u64(&self) -> bool { match self.as_u64() { Ok(_) => true, _ => false } }
 }
