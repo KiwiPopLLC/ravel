@@ -1,0 +1,51 @@
+use ravel::{Decode, Encode, Error, List, Object, Record, Text, Token, Value};
+
+fn main() -> u8 {
+    let name = match Text::from_bytes(b"name", 4) { Ok(t) => t, Err(_) => return 1 };
+    let count = match Text::from_bytes(b"count", 5) { Ok(t) => t, Err(_) => return 2 };
+    let kiwi = match Text::from_bytes(b"Kiwi", 4) { Ok(t) => t, Err(_) => return 3 };
+    let mut items = List::new();
+    if let Err(_) = items.push(Token::Integer(42)) { return 4; }
+    if let Err(_) = items.push(Token::Open) { return 5; }
+    if let Err(_) = items.push(Token::Integer(-9)) { return 6; }
+    if let Err(_) = items.push(Token::Close) { return 7; }
+    let original = Record { name: kiwi, count: -100, items };
+    let map = match original.encode() { Ok(o) => o, Err(_) => return 8 };
+    let copy = match Record::decode(&map) { Ok(r) => r, Err(_) => return 9 };
+    if !copy.name.same(&kiwi) || copy.count != -100 || copy.items.len() != 4 { return 10; }
+    match copy.items.at(0) { Ok(Token::Integer(42)) => {}, _ => return 11 }
+    match copy.items.at(1) { Ok(Token::Open) => {}, _ => return 12 }
+    match copy.items.at(2) { Ok(Token::Integer(n)) => if n != -9 { return 13; }, _ => return 14 }
+    match copy.items.at(3) { Ok(Token::Close) => {}, _ => return 15 }
+    match copy.items.at(4) { Err(Error::Index) => {}, _ => return 16 }
+
+    let mut partial = Object::new();
+    if let Err(_) = partial.put(name, Value::String(kiwi)) { return 17; }
+    match Record::decode(&partial) {
+        Err(Error::Missing(key)) => if !key.same(&count) { return 18; },
+        _ => return 19,
+    }
+    match partial.put(name, Value::Integer(1)) {
+        Err(Error::Duplicate(key)) => if !key.same(&name) { return 20; },
+        _ => return 21,
+    }
+    if let Err(_) = partial.put(count, Value::String(kiwi)) { return 22; }
+    match Record::decode(&partial) {
+        Err(Error::WrongType(key)) => if !key.same(&count) { return 23; },
+        _ => return 24,
+    }
+    let mut full = List::new();
+    if let Ok(()) = full.push(Token::Close) { return 25; }
+    if let Err(_) = full.push(Token::Open) { return 26; }
+    if let Ok(()) = partial.put(kiwi, Value::List(full)) { return 27; }
+    let mut i = 1usize;
+    while i < 64 {
+        if let Err(_) = full.push(Token::Integer(0)) { return 28; }
+        i += 1;
+    }
+    match full.push(Token::Integer(0)) { Err(Error::Capacity) => {}, _ => return 29 }
+    if let Ok(_) = Text::from_bytes(&[255u8; 1], 1) { return 30; }
+    if let Ok(_) = Text::from_bytes(&[65u8; 129], 129) { return 31; }
+    if let Err(_) = Text::from_bytes(&[65u8; 128], 128) { return 32; }
+    0
+}

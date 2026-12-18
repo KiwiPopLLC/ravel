@@ -1,0 +1,49 @@
+//! A reference schema for this crate's in-memory round trip and for adapters.
+//! Other schemas implement Encode and Decode independently.
+use crate::{Decode, Encode, Error, List, Object, Text, Value};
+
+pub struct Record {
+    pub name: Text,
+    pub count: i32,
+    pub items: List,
+}
+
+fn keys() -> Result<(Text, Text, Text), Error> {
+    let name = match Text::from_bytes(b"name", 4) { Ok(k) => k, Err(e) => return Err(e) };
+    let count = match Text::from_bytes(b"count", 5) { Ok(k) => k, Err(e) => return Err(e) };
+    let items = match Text::from_bytes(b"items", 5) { Ok(k) => k, Err(e) => return Err(e) };
+    Ok((name, count, items))
+}
+
+impl Encode for Record {
+    fn encode(&self) -> Result<Object, Error> {
+        let (name, count, items) = match keys() { Ok(names) => names, Err(e) => return Err(e) };
+        let mut map = Object::new();
+        if let Err(e) = map.put(name, Value::String(self.name)) { return Err(e); }
+        if let Err(e) = map.put(count, Value::Integer(self.count)) { return Err(e); }
+        if let Err(e) = map.put(items, Value::List(self.items)) { return Err(e); }
+        Ok(map)
+    }
+}
+
+impl Decode for Record {
+    fn decode(input: &Object) -> Result<Record, Error> {
+        let (name, count, items) = match keys() { Ok(names) => names, Err(e) => return Err(e) };
+        let n = match input.get(name) {
+            Ok(Value::String(s)) => s,
+            Ok(_) => return Err(Error::WrongType(name)),
+            Err(e) => return Err(e),
+        };
+        let c = match input.get(count) {
+            Ok(Value::Integer(i)) => i,
+            Ok(_) => return Err(Error::WrongType(count)),
+            Err(e) => return Err(e),
+        };
+        let l = match input.get(items) {
+            Ok(Value::List(list)) => list,
+            Ok(_) => return Err(Error::WrongType(items)),
+            Err(e) => return Err(e),
+        };
+        Ok(Record { name: n, count: c, items: l })
+    }
+}
