@@ -1,0 +1,329 @@
+//! A bounded document stores each value once, in preorder. Each opening
+//! token also points past its subtree, so skipping a subtree is constant time.
+use crate::{Error, Text, Serializer, Deserializer, number_end, utf8_error};
+use crate::number::magnitude;
+
+#[derive(Copy)]
+pub enum Kind { Null, Bool, Number, String, Array, Object, End }
+
+#[derive(Copy)]
+struct Node {
+    kind: Kind,
+    // Payload offset for strings and numbers, parent for containers.
+    start: usize,
+    // Byte length for scalars, direct child count for containers.
+    len: usize,
+    after: usize,
+}
+
+pub struct Document<const E: usize, const B: usize> {
+    nodes: [Node; E],
+    bytes: [u8; B],
+    count: usize,
+    used: usize,
+    parent: usize,
+}
+
+impl<const E: usize, const B: usize> Document<E, B> {
+    pub fn new() -> Document<E, B> {
+        let empty = Node { kind: Kind::Null, start: 0, len: 0, after: 0 };
+        Document { nodes: [empty; E], bytes: [0u8; B], count: 0, used: 0, parent: E }
+    }
+
+    pub fn clear(&mut self) {
+        self.count = 0;
+        self.used = 0;
+        self.parent = E;
+    }
+
+    pub fn complete(&self) -> bool {
+        self.count != 0 && self.parent == E
+    }
+
+    pub fn root(&self) -> Result<ValueRef<'_, E, B>, Error> {
+        if !self.complete() { return Err(Error::Unbalanced); }
+        Ok(ValueRef { doc: self, index: 0 })
+    }
+
+    fn append(&mut self, kind: Kind, start: usize, len: usize) -> Result<(), Error> {
+        if self.count == E { return Err(Error::Capacity); }
+        if self.parent == E {
+            if self.count != 0 { return Err(Error::Trailing); }
+        } else {
+            let node = self.nodes[self.parent];
+            if let Kind::Object = node.kind {
+                if node.len % 2 == 0 {
+                    match kind { Kind::String => {}, _ => return Err(Error::TypeMismatch) }
+                }
+            }
+            self.nodes[self.parent].len += 1;
+        }
+        let slot = self.count;
+        self.count += 1;
+        self.nodes[slot] = Node { kind, start, len, after: self.count };
+        match kind {
+            Kind::Object | Kind::Array => self.parent = slot,
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn scalar<const N: usize>(&mut self, kind: Kind, bytes: &[u8; N], len: usize) -> Result<(), Error> {
+        if len > N || len > B - self.used { return Err(Error::Capacity); }
+        if let Err(e) = self.append(kind, self.used, len) { return Err(e); }
+        let mut i = 0usize;
+        while i < len {
+            self.bytes[self.used + i] = bytes[i];
+            i += 1;
+        }
+        self.used += len;
+        Ok(())
+    }
+}
+
+impl<const E: usize, const B: usize> Serializer for Document<E, B> {
+    fn serialize_unit(&mut self) -> Result<(), Error> { self.append(Kind::Null, 0, 0) }
+
+    fn serialize_bool(&mut self, value: bool) -> Result<(), Error> {
+        self.append(Kind::Bool, if value { 1 } else { 0 }, 0)
+    }
+
+    fn serialize_str<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), Error> {
+        if len > N { return Err(Error::Capacity); }
+        let offset = utf8_error(bytes, len);
+        if offset != len { return Err(Error::InvalidUtf8(offset)); }
+        self.scalar(Kind::String, bytes, len)
+    }
+
+    fn serialize_number<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), Error> {
+        match number_end(bytes, 0, len) {
+            Ok(n) => if n != len { return Err(Error::Number); },
+            Err(_) => return Err(Error::Number),
+        }
+        self.scalar(Kind::Number, bytes, len)
+    }
+
+    fn serialize_seq(&mut self) -> Result<(), Error> {
+        self.append(Kind::Array, self.parent, 0)
+    }
+
+    fn serialize_map(&mut self) -> Result<(), Error> {
+        self.append(Kind::Object, self.parent, 0)
+    }
+
+    fn end(&mut self) -> Result<(), Error> {
+        let p = self.parent;
+        if p == E { return Err(Error::Unbalanced); }
+        if let Kind::Object = self.nodes[p].kind {
+            if self.nodes[p].len % 2 != 0 { return Err(Error::Unbalanced); }
+        }
+        if self.count == E { return Err(Error::Capacity); }
+        self.nodes[self.count] = Node { kind: Kind::End, start: p, len: 0, after: self.count + 1 };
+        self.count += 1;
+        self.nodes[p].after = self.count;
+        self.parent = self.nodes[p].start;
+        Ok(())
+    }
+}
+
+#[derive(Copy)]
+pub struct ValueRef<'a, const E: usize, const B: usize> {
+    doc: &'a Document<E, B>,
+    index: usize,
+}
+
+impl<'a, const E: usize, const B: usize> ValueRef<'a, E, B> {
+    fn node(&self) -> Node { self.doc.nodes[self.index] }
+
+    pub fn children(&self) -> Result<Children<'a, E, B>, Error> {
+        match self.node().kind {
+            Kind::Object | Kind::Array => Ok(Children {
+                doc: self.doc, next: self.index + 1, end: self.node().after - 1,
+            }),
+            _ => Err(Error::TypeMismatch),
+        }
+    }
+
+    pub fn byte(&self, i: usize) -> Result<u8, Error> {
+        let node = self.node();
+        match node.kind {
+            Kind::String | Kind::Number => {
+                if i < node.len { Ok(self.doc.bytes[node.start + i]) } else { Err(Error::Index) }
+            }
+            _ => Err(Error::TypeMismatch),
+        }
+    }
+
+    pub fn equals<const N: usize>(&self, bytes: &[u8; N], len: usize) -> bool {
+        let node = self.node();
+        if len > N || len != node.len { return false; }
+        match node.kind { Kind::String | Kind::Number => {}, _ => return false }
+        let mut i = 0usize;
+        while i < len {
+            if self.doc.bytes[node.start + i] != bytes[i] { return false; }
+            i += 1;
+        }
+        true
+    }
+}
+
+pub struct Children<'a, const E: usize, const B: usize> {
+    doc: &'a Document<E, B>,
+    next: usize,
+    end: usize,
+}
+
+impl<'a, const E: usize, const B: usize> Children<'a, E, B> {
+    pub fn has_next(&self) -> bool { self.next < self.end }
+    pub fn next(&mut self) -> Result<ValueRef<'a, E, B>, Error> {
+        if self.next >= self.end { return Err(Error::Index); }
+        let index = self.next;
+        self.next = self.doc.nodes[index].after;
+        Ok(ValueRef { doc: self.doc, index })
+    }
+}
+
+impl<'a, const E: usize, const B: usize> Deserializer for ValueRef<'a, E, B> {
+    fn kind(&self) -> Kind { self.node().kind }
+
+    fn len(&self) -> usize {
+        let node = self.node();
+        match node.kind { Kind::Object => node.len / 2, _ => node.len }
+    }
+
+    fn get<const N: usize>(&self, key: &[u8; N], len: usize) -> Result<Self, Error> {
+        match self.node().kind { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
+        if len > N { return Err(Error::Capacity); }
+        let mut it = match self.children() { Ok(v) => v, Err(e) => return Err(e) };
+        let mut found = E;
+        while it.has_next() {
+            let k = match it.next() { Ok(v) => v, Err(e) => return Err(e) };
+            let v = match it.next() { Ok(v) => v, Err(e) => return Err(e) };
+            if k.equals(key, len) {
+                if found != E { return Err(Error::DuplicateKey); }
+                found = v.index;
+            }
+        }
+        if found == E { return Err(Error::MissingKey); }
+        Ok(ValueRef { doc: self.doc, index: found })
+    }
+
+    fn get_index(&self, index: usize) -> Result<Self, Error> {
+        match self.node().kind { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
+        if index >= self.node().len { return Err(Error::Index); }
+        let mut i = 0usize;
+        let mut at = self.index + 1;
+        while i < index {
+            at = self.doc.nodes[at].after;
+            i += 1;
+        }
+        Ok(ValueRef { doc: self.doc, index: at })
+    }
+
+    fn get_entry(&self, index: usize) -> Result<(Self, Self), Error> {
+        if !self.is_object() { return Err(Error::TypeMismatch); }
+        if index >= self.len() { return Err(Error::Index); }
+        let mut at = self.index + 1;
+        let mut i = 0usize;
+        while i < index {
+            at = self.doc.nodes[at + 1].after;
+            i += 1;
+        }
+        let key = ValueRef { doc: self.doc, index: at };
+        let value = ValueRef { doc: self.doc, index: at + 1 };
+        Ok((key, value))
+    }
+
+    /// Copy a UTF-8 string or exact decimal representation into caller storage.
+    fn copy_to<const N: usize>(&self, output: &mut [u8; N]) -> Result<usize, Error> {
+        if !self.is_string() && !self.is_number() { return Err(Error::TypeMismatch); }
+        let node = self.node();
+        if node.len > N { return Err(Error::Capacity); }
+        let mut i = 0usize;
+        while i < node.len {
+            output[i] = self.doc.bytes[node.start + i];
+            i += 1;
+        }
+        Ok(node.len)
+    }
+
+    fn as_bool(&self) -> Result<bool, Error> {
+        match self.node().kind {
+            Kind::Bool => Ok(self.node().start == 1),
+            _ => Err(Error::TypeMismatch),
+        }
+    }
+
+    fn as_str(&self) -> Result<Text, Error> {
+        let node = self.node();
+        match node.kind { Kind::String => {}, _ => return Err(Error::TypeMismatch) }
+        if node.len > 128 { return Err(Error::Capacity); }
+        let mut text = Text { bytes: [0u8; 128], len: node.len };
+        let mut i = 0usize;
+        while i < node.len {
+            text.bytes[i] = self.doc.bytes[node.start + i];
+            i += 1;
+        }
+        Ok(text)
+    }
+
+    fn as_i64(&self) -> Result<i64, Error> {
+        let node = self.node();
+        match node.kind { Kind::Number => {}, _ => return Err(Error::TypeMismatch) }
+        let start = node.start;
+        let end = start + node.len;
+        let negative = self.doc.bytes[start] == b'-';
+        let limit = if negative { 9223372036854775808u64 } else { 9223372036854775807u64 };
+        let from = if negative { start + 1 } else { start };
+        match magnitude(&self.doc.bytes, from, end, limit) {
+            Ok(v) => {
+                if v == 9223372036854775808 { return Ok(-9223372036854775807 - 1); }
+                if negative { Ok(-(v as i64)) } else { Ok(v as i64) }
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn as_u64(&self) -> Result<u64, Error> {
+        let node = self.node();
+        match node.kind { Kind::Number => {}, _ => return Err(Error::TypeMismatch) }
+        magnitude(&self.doc.bytes, node.start, node.start + node.len, 18446744073709551615)
+    }
+}
+
+impl<'a, const E: usize, const B: usize> ValueRef<'a, E, B> {
+    pub fn is_null(&self) -> bool { match self.node().kind { Kind::Null => true, _ => false } }
+    pub fn is_boolean(&self) -> bool { match self.node().kind { Kind::Bool => true, _ => false } }
+    pub fn is_string(&self) -> bool { match self.node().kind { Kind::String => true, _ => false } }
+    pub fn is_number(&self) -> bool { match self.node().kind { Kind::Number => true, _ => false } }
+    pub fn is_array(&self) -> bool { match self.node().kind { Kind::Array => true, _ => false } }
+    pub fn is_object(&self) -> bool { match self.node().kind { Kind::Object => true, _ => false } }
+}
+
+/// Replay just this subtree. The scratch space is reused for all payloads.
+/// No recursive calls depend on the depth of untrusted input.
+impl<'a, const E: usize, const B: usize> crate::Serialize for ValueRef<'a, E, B> {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        let mut scratch = [0u8; B];
+        let mut i = self.index;
+        while i < self.node().after {
+            let value = ValueRef { doc: self.doc, index: i };
+            let node = value.node();
+            let step = match node.kind {
+                Kind::Null => s.serialize_unit(),
+                Kind::Bool => s.serialize_bool(node.start != 0),
+                Kind::String | Kind::Number => {
+                    let len = match value.copy_to(&mut scratch) { Ok(n) => n, Err(e) => return Err(e) };
+                    if value.is_string() { s.serialize_str(&scratch, len) }
+                    else { s.serialize_number(&scratch, len) }
+                }
+                Kind::Array => s.serialize_seq(),
+                Kind::Object => s.serialize_map(),
+                Kind::End => s.end(),
+            };
+            if let Err(e) = step { return Err(e); }
+            i += 1;
+        }
+        Ok(())
+    }
+}

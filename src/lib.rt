@@ -1,9 +1,13 @@
-//! Bounded, format-independent objects. A typed record maps to fields once.
-//! A format adapter only needs the three value variants below.
+//! Trait-based serialization, value views and a bounded object adapter.
 mod record;
 pub use record::Record;
 
 pub enum Error {
+    TypeMismatch,
+    Number,
+    Trailing,
+    MissingKey,
+    DuplicateKey,
     Index,
     Capacity,
     InvalidUtf8(usize),
@@ -173,3 +177,18 @@ pub trait Encode {
 pub trait Decode {
     fn decode(input: &Object) -> Result<Self, Error>;
 }
+
+mod number;
+mod data;
+mod ser;
+mod de;
+pub use number::number_end;
+pub use data::{Document, Kind, ValueRef, Children};
+pub use ser::{Serialize, Serializer, Optional, to_value};
+pub use de::{Deserialize, Deserializer, from_value};
+
+mod integers;
+mod visit;
+pub use visit::{Visitor, SeqAccess, MapAccess};
+mod collections;
+pub use collections::{Sequence, Map};

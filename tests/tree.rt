@@ -1,0 +1,57 @@
+use ravel::{Serialize, Serializer, Deserialize, Deserializer, Error, Document, to_value, from_value};
+
+struct Item { signed: i64, unsigned: u64, flag: bool }
+
+impl Serialize for Item {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        if let Err(e) = s.serialize_struct() { return Err(e); }
+        if let Err(e) = s.serialize_field(b"n", &self.signed) { return Err(e); }
+        if let Err(e) = s.serialize_field(b"m", &self.unsigned) { return Err(e); }
+        if let Err(e) = s.serialize_field(b"ok", &self.flag) { return Err(e); }
+        s.end()
+    }
+}
+
+impl Deserialize for Item {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Item, Error> {
+        let signed: i64 = match input.field(b"n") { Ok(v) => v, Err(e) => return Err(e) };
+        let unsigned: u64 = match input.field(b"m") { Ok(v) => v, Err(e) => return Err(e) };
+        let flag: bool = match input.field(b"ok") { Ok(v) => v, Err(e) => return Err(e) };
+        Ok(Item { signed, unsigned, flag })
+    }
+}
+
+pub fn test() -> u8 {
+    let original = Item { signed: -9223372036854775807 - 1, unsigned: 18446744073709551615, flag: true };
+    let mut doc = Document::<16, 128>::new();
+    if let Err(_) = to_value(&original, &mut doc) { return 41; }
+    let decoded: Item = match from_value(&doc) { Ok(it) => it, Err(_) => return 42 };
+    if decoded.signed != original.signed || decoded.unsigned != original.unsigned || !decoded.flag { return 43; }
+    more()
+}
+
+fn more() -> u8 {
+    let mut doc = Document::<32, 256>::new();
+    let pair: (i32, ravel::Optional<u8>) = (-2147483647 - 1, ravel::Optional::Some(255));
+    if let Err(_) = to_value(&pair, &mut doc) { return 44; }
+    let copy: (i32, ravel::Optional<u8>) = match from_value(&doc) { Ok(x) => x, Err(_) => return 45 };
+    if copy.0 != pair.0 { return 46; }
+    match copy.1 { ravel::Optional::Some(255) => {}, _ => return 47 }
+    let result: Result<bool, u16> = Err(65535);
+    if let Err(_) = to_value(&result, &mut doc) { return 48; }
+    let decoded: Result<bool, u16> = match from_value(&doc) { Ok(x) => x, Err(_) => return 49 };
+    match decoded { Err(65535) => {}, _ => return 50 }
+    let nums = [0i16, -1, 127, 300];
+    if let Err(_) = to_value(&nums, &mut doc) { return 51; }
+    let root = match doc.root() { Ok(v) => v, Err(_) => return 52 };
+    if !root.is_array() || root.len() != 4 { return 53; }
+    let too_large: Result<i8, Error> = root.element(3);
+    match too_large { Err(Error::Number) => {}, _ => return 54 }
+    let mut dup = Document::<6, 9>::new();
+    if let Err(_) = to_value(&root, &mut dup) { return 55; }
+    let clone = match dup.root() { Ok(v) => v, Err(_) => return 56 };
+    match clone.get_index(4) { Err(Error::Index) => {}, _ => return 57 }
+    let last: i16 = match clone.element(3) { Ok(v) => v, Err(_) => return 58 };
+    if last != 300 { return 59; }
+    super::access::test()
+}
