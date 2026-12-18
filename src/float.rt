@@ -1,0 +1,68 @@
+//! IEEE binary32 and binary64 conversion through exact unsigned ratios.
+mod big;
+mod parse;
+mod print;
+
+use self::big::Big;
+use crate::{Decimal, Deserialize, Deserializer, Error, Serialize, Serializer};
+
+#[derive(Copy)]
+struct Format { fraction: i32, bias: i32, sign: u64, infinity: u64 }
+const DOUBLE: Format = Format {
+    fraction: 52, bias: 1023, sign: 9223372036854775808, infinity: 9218868437227405312,
+};
+const SINGLE: Format = Format {
+    fraction: 23, bias: 127, sign: 2147483648, infinity: 2139095040,
+};
+
+pub(crate) fn read_f32<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> Result<f32, Error> {
+    match parse::parse(bytes, start, end, SINGLE) {
+        Ok(bits) => Ok(f32::from_bits(bits as u32)),
+        Err(e) => Err(e),
+    }
+}
+
+impl Decimal {
+    pub fn from_f32(value: f32) -> Result<Decimal, Error> {
+        print::print(value.to_bits() as u64, SINGLE)
+    }
+    pub fn as_f32(&self) -> Result<f32, Error> {
+        read_f32(self.bytes(), 0, self.len())
+    }
+}
+
+impl Serialize for f32 {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        s.serialize_f32(*self)
+    }
+}
+
+impl Deserialize for f32 {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_f32() }
+}
+
+pub(crate) fn read_f64<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> Result<f64, Error> {
+    match parse::parse(bytes, start, end, DOUBLE) {
+        Ok(bits) => Ok(f64::from_bits(bits)),
+        Err(e) => Err(e),
+    }
+}
+
+impl Decimal {
+    pub fn from_f64(value: f64) -> Result<Decimal, Error> {
+        print::print(value.to_bits(), DOUBLE)
+    }
+    pub fn as_f64(&self) -> Result<f64, Error> {
+        read_f64(self.bytes(), 0, self.len())
+    }
+}
+
+impl Serialize for f64 {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        s.serialize_f64(*self)
+    }
+}
+
+impl Deserialize for f64 {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_f64() }
+}

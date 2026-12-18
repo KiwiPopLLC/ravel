@@ -52,7 +52,7 @@ fn round_trip() -> Result<(i32, Optional<u8>), Error> {
 }
 ```
 
-- Built-in mappings include unit, booleans, signed and unsigned integers through 128 bits, UTF-8 `Text`, tuples of 1 through 16 elements, `Optional<T>`, externally tagged `Result<T, X>`, byte arrays, `Sequence<T, N>` and ordered `Map<T, N>` with unique `Text` keys. Both collections hold copyable values. Any fixed array of serializable elements can be written. To read arrays of other element types, use `Sequence`.
+- Built-in mappings include unit, booleans, signed and unsigned integers through 128 bits, finite `f32` and `f64`, UTF-8 `Text`, tuples of 1 through 16 elements, `Optional<T>`, externally tagged `Result<T, X>`, byte arrays, `Sequence<T, N>` and ordered `Map<T, N>` with unique `Text` keys. Both collections hold copyable values. Any fixed array of serializable elements can be written. To read arrays of other element types, use `Sequence`.
 - `deserialize_any` dispatches to `Visitor`. `SeqAccess::next_element` and `MapAccess::next_entry` return typed values until `Optional::None`. The visitor decides how many entries to consume.
 - Integer reads reject fractional or exponent tokens and check the target range. `serialize_number` accepts an exact decimal representation with optional fraction and exponent. It preserves every digit, including numbers outside the 64-bit range.
 
@@ -64,6 +64,29 @@ Use native `i128` and `u128` fields with the derive macros. The default
 by ten. No floating-point operation is involved. Allow 40 bytes for a
 signed value including its minus sign, or 39 bytes for an unsigned value.
 See the [boundary tests](tests/wide.rt).
+
+### Binary floating point
+
+Use native `f32` and `f64` fields or `Decimal::from_f32` and
+`Decimal::from_f64`. The formatter chooses the shortest decimal
+significand that converts back to the original bits. It preserves the
+sign of zero, writes a fractional digit for whole values in fixed
+notation and uses scientific notation outside decimal orders -5 to 15.
+
+`Decimal::as_f32`, `as_f64` and the corresponding `Deserializer`
+methods accept any valid decimal token. Conversion rounds to the nearest
+value with ties to even, directly at the requested precision. It handles
+subnormals and signed underflow. Overflow, infinite inputs and NaNs
+return `Error::Number` in the default serializer. A format can override
+`serialize_f32` and `serialize_f64` to choose its own policy.
+
+The [conversion code](src/float.rt) uses fixed 4,096-bit scratch integers.
+Document views can convert long tokens directly. After 800 significant
+digits the parser records whether a discarded digit was nonzero to
+resolve exact midpoints. It rejects tokens longer than one billion bytes.
+The [tests](tests/floats.rt) include adjacent binary values, decimal
+midpoints, overflow and a tie broken by the last digit of an 840-byte token.
+The bootstrap implements `to_bits` and `from_bits` for both float types.
 
 ### Exact decimals
 
@@ -86,7 +109,7 @@ numbers remain limited by the document's byte capacity.
 
 For linear scans use `children()`, which yields array elements or alternating object keys and values, skipping entire subtrees in constant time. Indexed lookup scans preceding entries, so repeated indexed reads, including typed collection decoding, can take quadratic time. Serialize a view directly to copy or re-encode just that subtree without recursion.
 
-This bootstrap API has no binary floating-point conversions or automatic borrowing into typed fields. Machine-sized integers assume the x86-64 test target.
+Typed fields own their decoded data. Automatic borrowing into typed fields remains open. Machine-sized integers assume the x86-64 test target.
 
 ## Original object API
 

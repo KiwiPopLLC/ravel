@@ -1,0 +1,134 @@
+//! Generate the shortest round-tripping significand. Track both neighbors
+//! exactly because the spacing differs just below a normal power of two.
+use super::{Big, Format};
+use crate::{Decimal, Error};
+
+struct Digits { data: [u8; 20], len: usize, order: i32 }
+
+impl Digits {
+    fn round_up(&mut self) {
+        while self.len > 0 && self.data[self.len - 1] == b'9' { self.len -= 1; }
+        if self.len == 0 {
+            self.data[0] = b'1';
+            self.len = 1;
+            self.order += 1;
+        } else {
+            self.data[self.len - 1] += 1;
+        }
+    }
+
+    fn write(&self, negative: bool) -> Result<Decimal, Error> {
+        let mut buf = [0u8; 32];
+        let mut i = 0usize;
+        if negative { buf[0] = b'-'; i += 1; }
+        let mut j = 0usize;
+        if self.order < -5 || self.order >= 16 {
+            buf[i] = self.data[0];
+            i += 1;
+            if self.len > 1 { buf[i] = b'.'; i += 1; }
+            j = 1;
+            while j < self.len { buf[i] = self.data[j]; j += 1; i += 1; }
+            buf[i] = b'e';
+            i += 1;
+            let mut exp = self.order;
+            if exp < 0 { buf[i] = b'-'; exp = -exp; } else { buf[i] = b'+'; }
+            i += 1;
+            if exp >= 100 { buf[i] = b'0' + (exp / 100) as u8; i += 1; }
+            if exp >= 10 { buf[i] = b'0' + ((exp / 10) % 10) as u8; i += 1; }
+            buf[i] = b'0' + (exp % 10) as u8;
+            i += 1;
+        } else {
+            if self.order < 0 {
+                buf[i] = b'0';
+                i += 1;
+            } else {
+                while j <= self.order as usize {
+                    buf[i] = if j < self.len { self.data[j] } else { b'0' };
+                    j += 1;
+                    i += 1;
+                }
+            }
+            buf[i] = b'.';
+            i += 1;
+            let mut pos = self.order + 1;
+            while pos < 0 { buf[i] = b'0'; i += 1; pos += 1; }
+            if j >= self.len { buf[i] = b'0'; i += 1; }
+            while j < self.len { buf[i] = self.data[j]; j += 1; i += 1; }
+        }
+        Decimal::from_slice(&buf, i)
+    }
+}
+
+pub(super) fn print(bits: u64, format: Format) -> Result<Decimal, Error> {
+    let negative = bits & format.sign != 0;
+    let magnitude = bits & (format.sign - 1);
+    if magnitude >= format.infinity { return Err(Error::Number); }
+    if magnitude == 0 {
+        if negative { return Decimal::from_str(b"-0.0"); }
+        return Decimal::from_str(b"0.0");
+    }
+    let unit = 1u64 << (format.fraction as u32);
+    let field = (magnitude >> (format.fraction as u32)) as i32;
+    let mut m = magnitude & (unit - 1);
+    let narrow = field > 1 && m == 0;
+    let mut exp = 1 - format.bias;
+    if field != 0 { m += unit; exp = field - format.bias; }
+    let inclusive = m & 1 == 0;
+    // Scale by four to make both half-ULP margins integral.
+    exp -= format.fraction + 2;
+    let mut a = Big::new(4 * m);
+    let mut b = Big::new(1);
+    let mut low = Big::new(if narrow { 1 } else { 2 });
+    let mut high = Big::new(2);
+    if exp >= 0 {
+        a.shift(exp);
+        low.shift(exp);
+        high.shift(exp);
+    } else {
+        b.shift(-exp);
+    }
+    // Estimate the base-ten order from bit lengths, then correct exactly.
+    let mut order = (a.bits() - b.bits()) * 1233 / 4096;
+    if order >= 0 { b.pow10(order); } else {
+        a.pow10(-order);
+        low.pow10(-order);
+        high.pow10(-order);
+    }
+    while a.cmp(&b) < 0 {
+        a.mul_add(10, 0);
+        low.mul_add(10, 0);
+        high.mul_add(10, 0);
+        order -= 1;
+    }
+    loop {
+        let mut ten = b.copy();
+        ten.mul_add(10, 0);
+        if a.cmp(&ten) < 0 { break; }
+        b = ten;
+        order += 1;
+    }
+
+    let mut out = Digits { data: [0u8; 20], len: 0, order };
+    while out.len < 17 {
+        let mut digit = 0u8;
+        while a.cmp(&b) >= 0 { a.subtract(&b); digit += 1; }
+        out.data[out.len] = b'0' + digit;
+        out.len += 1;
+        let mut gap = b.copy();
+        gap.subtract(&a);
+        let left = a.cmp(&low);
+        let right = gap.cmp(&high);
+        let down = left < 0 || (inclusive && left == 0);
+        let up = right < 0 || (inclusive && right == 0);
+        if up || down {
+            // When either digit works, prefer nearest with ties to even.
+            let cmp = a.cmp(&gap);
+            if up && (!down || cmp > 0 || (cmp == 0 && digit & 1 != 0)) { out.round_up(); }
+            return out.write(negative);
+        }
+        a.mul_add(10, 0);
+        low.mul_add(10, 0);
+        high.mul_add(10, 0);
+    }
+    Err(Error::Number)
+}
