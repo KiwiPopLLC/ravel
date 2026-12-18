@@ -1,0 +1,63 @@
+use ravel::{Document, Serialize, Deserialize, to_value, from_value};
+
+#[derive(Serialize, Deserialize)]
+pub struct App {
+    pub active: bool,
+    number: i32,
+}
+
+
+pub fn test() -> u8 {
+    let mut doc = Document::<6, 32>::new();
+    let original = App { active: true, number: -2 };
+    if let Err(_) = to_value(&original, &mut doc) { return 1; }
+    let back: App = match from_value(&doc) { Ok(v) => v, Err(_) => return 2 };
+    if back.number != -2 || !back.active { return 3; }
+    custom()
+}
+
+ravel::record! {
+    pub struct Alias {
+        #[ravel(rename = "remoteId")]
+        pub id: u64,
+        #[ravel(default = 10)]
+        count: u32,
+        #[ravel(rename = "isLive", default = false)]
+        active: bool,
+        #[ravel(skip = 7)]
+        local: u8,
+        normal: u8,
+    }
+}
+
+fn custom() -> u8 {
+    let mut doc = Document::<12, 100>::new();
+    let original = Alias { id: 100, count: 33, active: true, local: 55, normal: 2 };
+    if let Err(_) = to_value(&original, &mut doc) { return 4; }
+    let back: Alias = match from_value(&doc) { Ok(v) => v, Err(_) => return 5 };
+    if back.id != 100 || back.count != 33 || !back.active || back.local != 7 || back.normal != 2 { return 6; }
+    variants()
+}
+
+#[derive(Serialize, Deserialize)]
+enum State { Active, Paused }
+
+#[derive(Serialize, Deserialize)]
+enum Event { Count(u32), Flag(bool) }
+
+#[derive(Serialize, Deserialize)]
+struct Envelope<T> { event: T, state: State }
+
+fn variants() -> u8 {
+    let mut doc = Document::<16, 128>::new();
+    let item = Envelope { event: Event::Count(10), state: State::Paused };
+    if let Err(_) = to_value(&item, &mut doc) { return 7; }
+    let back: Envelope<Event> = match from_value(&doc) { Ok(v) => v, Err(_) => return 8 };
+    match back.state { State::Paused => {}, _ => return 9 }
+    match back.event { Event::Count(10) => {}, _ => return 10 }
+    let bad = match ravel::Text::from_bytes(b"Surprise", 8) { Ok(v) => v, Err(_) => return 11 };
+    if let Err(_) = to_value(&bad, &mut doc) { return 12; }
+    let result: Result<State, ravel::Error> = from_value(&doc);
+    match result { Err(ravel::Error::UnknownVariant) => {}, _ => return 13 }
+    0
+}
