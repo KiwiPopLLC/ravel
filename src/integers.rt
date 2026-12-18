@@ -103,3 +103,21 @@ impl Deserialize for usize {
         Ok(n as usize)
     }
 }
+
+impl Serialize for i128 {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        s.serialize_i128(*self)
+    }
+}
+impl Deserialize for i128 {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_i128() }
+}
+
+impl Serialize for u128 {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        s.serialize_u128(*self)
+    }
+}
+impl Deserialize for u128 {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_u128() }
+}

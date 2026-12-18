@@ -15,6 +15,16 @@ pub trait Serializer {
     fn serialize_map(&mut self) -> Result<(), Error>;
     fn end(&mut self) -> Result<(), Error>;
 
+    fn serialize_i128(&mut self, value: i128) -> Result<(), Error> {
+        let number = crate::Decimal::from_i128(value);
+        self.serialize_number(number.bytes(), number.len())
+    }
+
+    fn serialize_u128(&mut self, value: u128) -> Result<(), Error> {
+        let number = crate::Decimal::from_u128(value);
+        self.serialize_number(number.bytes(), number.len())
+    }
+
     fn serialize_i64(&mut self, value: i64) -> Result<(), Error> {
         let mut buf = [0u8; 20];
         let n = if value < 0 {
