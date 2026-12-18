@@ -1,0 +1,40 @@
+//! Heterogeneous tuples have a fixed length, including one-element tuples.
+use crate::{Error, Kind, Serialize, Serializer, Deserialize, Deserializer};
+
+macro_rules! tuple {
+    ($len:literal; $($ty:ident $index:tt),+) => {
+        impl<$($ty: Serialize),+> Serialize for ($($ty,)+) {
+            fn serialize<Out: Serializer>(&self, out: &mut Out) -> Result<(), Error> {
+                if let Err(e) = out.serialize_tuple() { return Err(e); }
+                $(if let Err(e) = out.serialize_element(&self.$index) { return Err(e); })+
+                out.end()
+            }
+        }
+        impl<$($ty: Deserialize),+> Deserialize for ($($ty,)+) {
+            fn deserialize<In: Deserializer>(input: &In) -> Result<Self, Error> {
+                match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
+                if input.len() != $len { return Err(Error::Index); }
+                Ok(($(match input.element::<$ty>($index) {
+                    Ok(value) => value, Err(e) => return Err(e),
+                },)+))
+            }
+        }
+    };
+}
+
+tuple!(1; A 0);
+tuple!(2; A 0, B 1);
+tuple!(3; A 0, B 1, C 2);
+tuple!(4; A 0, B 1, C 2, D 3);
+tuple!(5; A 0, B 1, C 2, D 3, E 4);
+tuple!(6; A 0, B 1, C 2, D 3, E 4, F 5);
+tuple!(7; A 0, B 1, C 2, D 3, E 4, F 5, G 6);
+tuple!(8; A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7);
+tuple!(9; A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8);
+tuple!(10; A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9);
+tuple!(11; A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10);
+tuple!(12; A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11);
+tuple!(13; A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, M 12);
+tuple!(14; A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, M 12, N 13);
+tuple!(15; A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, M 12, N 13, O 14);
+tuple!(16; A 0, B 1, C 2, D 3, E 4, F 5, G 6, H 7, I 8, J 9, K 10, L 11, M 12, N 13, O 14, P 15);

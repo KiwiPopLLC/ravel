@@ -1,9 +1,12 @@
+mod shapes;
 mod derive;
 mod access;
 mod tree;
 use ravel::{Decode, Encode, Error, List, Object, Record, Text, Token, Value};
 
 fn main() -> u8 {
+    let code = shapes::run();
+    if code != 0 { return code; }
     let name = match Text::from_bytes(b"name", 4) { Ok(t) => t, Err(_) => return 1 };
     let count = match Text::from_bytes(b"count", 5) { Ok(t) => t, Err(_) => return 2 };
     let kiwi = match Text::from_bytes(b"Kiwi", 4) { Ok(t) => t, Err(_) => return 3 };

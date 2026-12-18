@@ -62,3 +62,81 @@ pub(crate) fn decimal(out: &mut [u8; 20], at: usize, n: u64) -> usize {
     out[i] = b'0' + (n % 10) as u8;
     i + 1
 }
+
+pub(crate) fn signed<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> Result<i64, Error> {
+    if start >= end || end > N { return Err(Error::Number); }
+    let negative = bytes[start] == b'-';
+    let limit = if negative { 9223372036854775808u64 } else { 9223372036854775807u64 };
+    let from = if negative { start + 1 } else { start };
+    if from == end { return Err(Error::Number); }
+    match magnitude(bytes, from, end, limit) {
+        Ok(v) => {
+            if v == 9223372036854775808 { return Ok(-9223372036854775807 - 1); }
+            if negative { Ok(-(v as i64)) } else { Ok(v as i64) }
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// Owned validated decimal spelling. Keep fractions and exponents exact.
+#[derive(Copy)]
+pub struct Decimal { bytes: [u8; 128], len: usize }
+
+impl Decimal {
+    pub fn from_slice<const N: usize>(input: &[u8; N], len: usize) -> Result<Decimal, Error> {
+        if len > N || len > 128 { return Err(Error::Capacity); }
+        match number_end(input, 0, len) {
+            Ok(end) => if end != len { return Err(Error::Number); },
+            Err(_) => return Err(Error::Number),
+        }
+        let mut out = Decimal { bytes: [0u8; 128], len };
+        let mut i = 0usize;
+        while i < len { out.bytes[i] = input[i]; i += 1; }
+        Ok(out)
+    }
+
+    pub fn from_str<const N: usize>(input: &[u8; N]) -> Result<Decimal, Error> {
+        Decimal::from_slice(input, N)
+    }
+
+    pub fn from_u64(value: u64) -> Decimal {
+        let mut bytes = [0u8; 20];
+        let n = decimal(&mut bytes, 0, value);
+        let mut out = Decimal { bytes: [0u8; 128], len: n };
+        let mut i = 0usize;
+        while i < n { out.bytes[i] = bytes[i]; i += 1; }
+        out
+    }
+
+    pub fn from_i64(value: i64) -> Decimal {
+        if value >= 0 { return Decimal::from_u64(value as u64); }
+        let mut out = Decimal::from_u64((-(value + 1)) as u64 + 1);
+        let mut i = out.len;
+        while i > 0 { out.bytes[i] = out.bytes[i-1]; i -= 1; }
+        out.bytes[0] = b'-';
+        out.len += 1;
+        out
+    }
+
+    pub fn bytes(&self) -> &[u8; 128] { &self.bytes }
+    pub fn len(&self) -> usize { self.len }
+    pub fn as_i64(&self) -> Result<i64, Error> { signed(&self.bytes, 0, self.len) }
+    pub fn as_u64(&self) -> Result<u64, Error> { magnitude(&self.bytes, 0, self.len, 18446744073709551615) }
+    pub fn is_i64(&self) -> bool { match self.as_i64() { Ok(_) => true, _ => false } }
+    pub fn is_u64(&self) -> bool { match self.as_u64() { Ok(_) => true, _ => false } }
+}
+
+impl crate::Serialize for Decimal {
+    fn serialize<S: crate::Serializer>(&self, out: &mut S) -> Result<(), Error> {
+        out.serialize_number(&self.bytes, self.len)
+    }
+}
+
+impl crate::Deserialize for Decimal {
+    fn deserialize<D: crate::Deserializer>(input: &D) -> Result<Self, Error> {
+        match input.kind() { crate::Kind::Number => {}, _ => return Err(Error::TypeMismatch) }
+        let mut bytes = [0u8; 128];
+        let n = match input.copy_to(&mut bytes) { Ok(n) => n, Err(e) => return Err(e) };
+        Decimal::from_slice(&bytes, n)
+    }
+}

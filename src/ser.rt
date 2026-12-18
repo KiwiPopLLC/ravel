@@ -102,12 +102,9 @@ impl Serialize for () {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> { s.serialize_unit() }
 }
 
-impl<A: Serialize, B: Serialize> Serialize for (A, B) {
+impl<'a, T: Serialize> Serialize for &'a T {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
-        if let Err(e) = s.serialize_tuple() { return Err(e); }
-        if let Err(e) = s.serialize_element(&self.0) { return Err(e); }
-        if let Err(e) = s.serialize_element(&self.1) { return Err(e); }
-        s.end()
+        T::serialize(*self, s)
     }
 }
 

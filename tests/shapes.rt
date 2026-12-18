@@ -1,0 +1,49 @@
+use ravel::{Decimal, Serialize, Deserialize, Document, Error, to_value, from_value};
+
+#[derive(Serialize, Deserialize)]
+struct Id(pub u32);
+
+#[derive(Serialize, Deserialize)]
+enum Event {
+    Closed,
+    Moved(Id),
+    Opened { id: Id, active: bool },
+}
+
+pub fn run() -> u8 {
+    let mut doc = Document::<64, 256>::new();
+    let tuple = (Event::Closed, Event::Moved(Id(23)), Event::Opened { id: Id(42), active: true });
+    if let Err(_) = to_value(&tuple, &mut doc) { return 175; }
+    let decoded: Result<(Event, Event, Event), Error> = from_value(&doc);
+    match decoded {
+        Ok((Event::Closed, Event::Moved(Id(23)), Event::Opened { id: Id(42), active: true })) => {},
+        _ => return 176,
+    }
+    let invalid: Result<(Event, Event), Error> = from_value(&doc);
+    match invalid { Err(Error::Index) => {}, _ => return 177 }
+    if let Err(_) = to_value(&(99u8,), &mut doc) { return 178; }
+    let one: Result<(u8,), Error> = from_value(&doc);
+    match one { Ok((99,)) => {}, _ => return 179 }
+    let wide = (1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8, 16u8);
+    if let Err(_) = to_value(&&wide, &mut doc) { return 180; }
+    let out: Result<(u8,u8,u8,u8,u8,u8,u8,u8,u8,u8,u8,u8,u8,u8,u8,u8), Error> = from_value(&doc);
+    match out { Ok(v) => if v.0 != 1 || v.9 != 10 || v.15 != 16 { return 181; }, _ => return 182 }
+    let min = Decimal::from_i64(-9223372036854775807i64 - 1);
+    if !min.is_i64() || min.is_u64() { return 183; }
+    match min.as_i64() { Ok(v) => if v != -9223372036854775807i64 - 1 { return 184; }, _ => return 185 }
+    let max = Decimal::from_u64(18446744073709551615u64);
+    if max.is_i64() || !max.is_u64() { return 186; }
+    match max.as_u64() { Ok(18446744073709551615) => {}, _ => return 187 }
+    let wide = match Decimal::from_str(b"18446744073709551616") { Ok(n) => n, _ => return 188 };
+    if wide.is_i64() || wide.is_u64() { return 189; }
+    if let Ok(_) = Decimal::from_str(b"01") { return 190; }
+    if let Ok(_) = Decimal::from_str(b"23 ") { return 191; }
+    if let Ok(_) = Decimal::from_slice(b"0", 2) { return 192; }
+    let fraction = match Decimal::from_str(b"-2.050E+01") { Ok(n) => n, _ => return 193 };
+    if let Err(_) = to_value(&fraction, &mut doc) { return 194; }
+    let root = match doc.root() { Ok(v) => v, _ => return 195 };
+    if !root.is_number() || root.is_i64() || root.is_u64() { return 196; }
+    let again = match root.as_number() { Ok(n) => n, Err(_) => return 197 };
+    if again.len() != 10 || again.bytes()[6] != b'E' || again.bytes()[9] != b'1' { return 198; }
+    0
+}

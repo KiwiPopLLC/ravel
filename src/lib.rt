@@ -183,7 +183,7 @@ mod number;
 mod data;
 mod ser;
 mod de;
-pub use number::number_end;
+pub use number::{number_end, Decimal};
 pub use data::{Document, Kind, ValueRef, Children};
 pub use ser::{Serialize, Serializer, Optional, to_value};
 pub use de::{Deserialize, Deserializer, from_value};
@@ -194,3 +194,5 @@ pub use visit::{Visitor, SeqAccess, MapAccess};
 mod collections;
 pub use collections::{Sequence, Map};
 mod derive;
+
+mod tuples;
