@@ -4,6 +4,7 @@ pub use record::Record;
 
 pub enum Error {
     TypeMismatch,
+    UnknownVariant,
     Number,
     Trailing,
     MissingKey,
@@ -192,3 +193,4 @@ mod visit;
 pub use visit::{Visitor, SeqAccess, MapAccess};
 mod collections;
 pub use collections::{Sequence, Map};
+mod derive;

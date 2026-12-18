@@ -2,6 +2,41 @@
 
 A format-independent serialization library for [Rattle](https://github.com/anthropics/rattle), inspired by [Serde’s data model](https://serde.rs/data-model.html). Ravel owns no runtime, allocator or I/O. [Ravel JSON](https://github.com/KiwiPopLLC/ravel-json) is one format adapter.
 
+## Derive both directions
+
+Import the traits and derive macros together. The [compiled examples](tests/derive.rt) cover named structs, including simple generic parameters, and enums whose alternatives are either all unit variants or all single-payload variants.
+
+```rust
+use ravel::{Serialize, Deserialize};
+
+#[derive(Serialize, Deserialize)]
+enum State { Active, Paused }
+
+#[derive(Serialize, Deserialize)]
+struct Item { id: u64, state: State }
+```
+
+Field order determines write order. On read, fields are selected by name, unknown fields are ignored, and a required missing field or ambiguous name is an error. Unit variants use their names as strings. A single-payload variant such as `Count(3)` maps to a one-entry object like `{"Count":3}`. Unrecognized tags return `Error::UnknownVariant`. Encoded names may use up to 128 UTF-8 bytes.
+
+Use `record!` to define a struct with custom field mappings. Rattle Stage 0 rejects arbitrary attributes on ordinary derived fields, so these options are consumed by the enclosing macro.
+
+```rust
+ravel::record! {
+    pub struct Client {
+        #[ravel(rename = "currentItem")]
+        item: Item,
+        #[ravel(default = true)]
+        enabled: bool,
+        #[ravel(rename = "runCount", default = 3)]
+        count: u8,
+        #[ravel(skip = 7)]
+        cache: u32,
+    }
+}
+```
+
+A default is evaluated only for a missing key. It never hides invalid input. A skipped field is omitted when serializing and initialized from the expression when reading, even if the input supplied a value. Use distinct wire names. For mixed enum shapes, tuples beyond pairs or custom validation, write the traits directly. Derived code needs `core::stringify!`, string length and byte access. The [bootstrap core](bootstrap/core/lib.rt) supplies them for these tests.
+
 ## Serialize and deserialize
 
 Implement `Serialize::serialize` once for a type. A `Serializer` accepts scalars, sequences and maps. A struct calls `serialize_struct`, writes each `serialize_field`, then calls `end`. Implement `Deserialize::deserialize` to read named fields or sequence elements from a `Deserializer`. See [a custom struct with a full-width signed and unsigned field](tests/tree.rt) and [a visitor that accepts multiple shapes](tests/access.rt).
@@ -29,7 +64,7 @@ fn round_trip() -> Result<(i32, Optional<u8>), Error> {
 
 For linear scans use `children()`, which yields array elements or alternating object keys and values, skipping entire subtrees in constant time. Indexed lookup scans preceding entries, so repeated indexed reads, including typed collection decoding, can take quadratic time. Serialize a view directly to copy or re-encode just that subtree without recursion.
 
-This bootstrap API uses manual trait implementations. It has no derive macros, binary floating-point conversions, 128-bit integer conversions or automatic borrowing into typed fields. Machine-sized integers assume the x86-64 test target.
+This bootstrap API has no binary floating-point conversions, 128-bit integer conversions or automatic borrowing into typed fields. Machine-sized integers assume the x86-64 test target.
 
 ## Original object API
 

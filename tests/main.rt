@@ -1,3 +1,4 @@
+mod derive;
 mod access;
 mod tree;
 use ravel::{Decode, Encode, Error, List, Object, Record, Text, Token, Value};
@@ -49,5 +50,9 @@ fn main() -> u8 {
     if let Ok(_) = Text::from_bytes(&[255u8; 1], 1) { return 30; }
     if let Ok(_) = Text::from_bytes(&[65u8; 129], 129) { return 31; }
     if let Err(_) = Text::from_bytes(&[65u8; 128], 128) { return 32; }
-    tree::test()
+    let tree = tree::test();
+    if tree != 0 { return tree; }
+    let derived = derive::test();
+    if derived != 0 { return 101 + derived; }
+    0
 }
