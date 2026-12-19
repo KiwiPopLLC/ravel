@@ -319,6 +319,23 @@ impl<'a, const E: usize, const B: usize> Deserializer for ValueRef<'a, E, B> {
 }
 
 impl<'a, const E: usize, const B: usize> ValueRef<'a, E, B> {
+    // Keep direct value access and generic deserialization on the same path.
+    pub fn len(&self) -> usize { <Self as Deserializer>::len(self) }
+    pub fn get<const N: usize>(&self, key: &[u8; N], len: usize) -> Result<Self, Error> {
+        <Self as Deserializer>::get(self, key, len)
+    }
+    pub fn get_index(&self, index: usize) -> Result<Self, Error> {
+        <Self as Deserializer>::get_index(self, index)
+    }
+    pub fn as_str(&self) -> Result<Text, Error> { <Self as Deserializer>::as_str(self) }
+    pub fn as_bool(&self) -> Result<bool, Error> { <Self as Deserializer>::as_bool(self) }
+    pub fn as_f32(&self) -> Result<f32, Error> { <Self as Deserializer>::as_f32(self) }
+    pub fn as_f64(&self) -> Result<f64, Error> { <Self as Deserializer>::as_f64(self) }
+    pub fn as_i64(&self) -> Result<i64, Error> { <Self as Deserializer>::as_i64(self) }
+    pub fn as_u64(&self) -> Result<u64, Error> { <Self as Deserializer>::as_u64(self) }
+    pub fn as_i128(&self) -> Result<i128, Error> { <Self as Deserializer>::as_i128(self) }
+    pub fn as_u128(&self) -> Result<u128, Error> { <Self as Deserializer>::as_u128(self) }
+
     pub fn is_null(&self) -> bool { match self.node().kind { Kind::Null => true, _ => false } }
     pub fn is_boolean(&self) -> bool { match self.node().kind { Kind::Bool => true, _ => false } }
     pub fn is_string(&self) -> bool { match self.node().kind { Kind::String => true, _ => false } }
@@ -389,7 +406,9 @@ impl<'a, const E: usize, const B: usize> ValueRef<'a, E, B> {
     }
 
     pub fn is_f64(&self) -> bool {
-        match self.as_number() { Ok(n) => n.is_f64(), Err(_) => false }
+        if !self.is_number() { return false; }
+        let n = self.node();
+        crate::number::is_float(&self.doc.bytes, n.start, n.start + n.len)
     }
 }
 

@@ -90,6 +90,10 @@ pub fn test() -> u8 {
     match doc.serialize_number(b"-12.0e+09", 9) { Ok(()) => {}, _ => return 81 }
     let number = match doc.root() { Ok(v) => v, Err(_) => return 82 };
     if !number.is_f64() { return 201; }
+    let text = match number.as_number() { Ok(n) => n.as_str(), _ => return 211 };
+    if !number.equals(text.bytes(), text.len()) { return 212; }
+    let edge = ravel::Decimal::from_u128(340282366920938463463374607431768211455);
+    if edge.as_str().len() != 39 || edge.is_f64() || edge.is_i128() { return 213; }
     if number.len() != 9 || !number.equals(b"-12.0e+09", 9) { return 83; }
     if let Ok(_) = number.as_i64() { return 84; }
     doc.clear();

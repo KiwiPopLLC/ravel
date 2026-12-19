@@ -213,14 +213,25 @@ impl crate::Deserialize for Decimal {
 impl Decimal {
     /// Exact decimal tokens are floating-point candidates when they contain
     /// a fraction or exponent and have a finite binary64 representation.
-    pub fn is_f64(&self) -> bool {
-        let mut i = 0usize;
-        while i < self.len {
-            match self.bytes[i] {
-                b'.' | b'e' | b'E' => return match self.as_f64() { Ok(_) => true, Err(_) => false },
-                _ => i += 1,
-            }
-        }
-        false
+    pub fn as_str(&self) -> crate::Text {
+        // A Decimal already contains validated ASCII in the same bounded storage.
+        crate::Text { bytes: self.bytes, len: self.len }
     }
+
+    pub fn is_f64(&self) -> bool { is_float(&self.bytes, 0, self.len) }
+}
+
+// The caller supplies the range of one validated number. Check its
+// spelling and finite conversion without copying into a bounded Decimal.
+pub(crate) fn is_float<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> bool {
+    let mut i = start;
+    while i < end {
+        match bytes[i] {
+            b'.' | b'e' | b'E' => return match crate::float::read_f64(bytes, start, end) {
+                Ok(_) => true, Err(_) => false,
+            },
+            _ => i += 1,
+        }
+    }
+    false
 }

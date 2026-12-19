@@ -110,7 +110,7 @@ The bootstrap implements `to_bits` and `from_bits` for both float types.
 `Decimal` owns up to 128 bytes of validated base-ten notation. Construct
 one with `Decimal::from_str(b"-2.050E+01")`, `from_slice(bytes, len)`,
 `from_i64`, `from_u64`, `from_i128` or `from_u128`. The type implements both serialization traits.
-Its `bytes()` and `len()` preserve the original spelling, including trailing
+Use `as_str()` for an owned `Text` copy. Its `bytes()` and `len()` preserve the original spelling, including trailing
 zeros, exponent signs and values larger than a machine integer.
 
 `ValueRef::as_number` copies a number into a `Decimal`. Both types support
@@ -122,7 +122,7 @@ numbers remain limited by the document's byte capacity.
 
 `Document<E, B>` is caller-owned storage. Each scalar costs one of the `E` event slots. Each array or object costs two plus its contents, including a string per key. The `B` bytes hold all decoded strings, keys and decimal spellings together. There is no separate depth limit. Choose capacities to fit the stack. `to_value` resets the document on entry and clears it on failure. Direct calls on the serializer may leave an unfinished document. Call `clear` before retrying.
 
-`root()` returns a borrowed `ValueRef` only for a complete tree. Import `Deserializer` for `get`, `get_index`, `get_entry`, `as_bool`, `as_i64`, `as_u64`, `as_str` and `copy_to`. The last method copies strings or numbers into an arbitrary caller buffer. Only `Text` and `as_str` apply the 128-byte string limit. Objects preserve repeated keys and insertion order. A named lookup rejects ambiguous matches with `Error::DuplicateKey`.
+`root()` returns a borrowed `ValueRef` only for a complete tree. Use `get`, `get_index`, `len` and the scalar accessors directly. Import `Deserializer` for `get_entry` and `copy_to`. The last method copies strings or numbers into an arbitrary caller buffer. Only `Text` and `as_str` apply the 128-byte string limit. Objects preserve repeated keys and insertion order. A named lookup rejects ambiguous matches with `Error::DuplicateKey`.
 
 For linear scans use `children()`, which yields array elements or alternating object keys and values, skipping entire subtrees in constant time. Indexed lookup scans preceding entries, so repeated indexed reads, including typed collection decoding, can take quadratic time. Serialize a view directly to copy or re-encode just that subtree without recursion.
 
