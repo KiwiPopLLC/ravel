@@ -492,8 +492,25 @@ ravel::record! {
     }
 }
 
+mod binary;
+
+ravel::record! {
+    struct Pair {
+        #[ravel(with = binary)]
+        left: Flag,
+        #[ravel(with = binary, default = Flag(true))]
+        right: Flag,
+    }
+}
+
 fn hooks() -> u8 {
     let mut doc = Document::<8, 32>::new();
+    if let Err(_) = to_value(&Pair { left: Flag(false), right: Flag(true) }, &mut doc) { return 6; }
+    let pair: Pair = match from_value(&doc) { Ok(v) => v, _ => return 7 };
+    if pair.left.0 || !pair.right.0 { return 8; }
+    if let Err(_) = to_value(&[1u8], &mut doc) { return 9; }
+    let seq: Pair = match from_value(&doc) { Ok(v) => v, _ => return 10 };
+    if !seq.left.0 || !seq.right.0 { return 11; }
     if let Err(_) = to_value(&Switch { is_on: Flag(true) }, &mut doc) { return 1; }
     let back: Switch = match from_value(&doc) { Ok(v) => v, _ => return 2 };
     if !back.is_on.0 { return 3; }

@@ -52,13 +52,15 @@ Across 1,593 JSON inputs the ports matched Rust's decode rejection,
 encode rejection or exact output bytes. Cases included positional
 records, aliases, unknown and duplicate fields, missing values, nulls
 and integer boundaries. The comparison used a required one-based index,
-a decode-only field and an encode-only field.
+a decode-only field and an encode-only field. The same cases passed
+with standalone functions and with a nested `with` module plus qualified
+paths for the two directional hooks.
 
 ## Remaining differences
 
-* Field hooks take function identifiers on owned named records. Tuple
-  and enum fields, module paths and Serde's combined `with` attribute
-  are unsupported for these hooks.
+* Field hooks support owned named records. Tuple and enum fields
+  are unsupported. Paths use Rattle identifiers separated by `::`.
+  The attribute accepts no quoted paths or generic arguments.
 
 * Native strings serialize directly into documents. The default
   `serialize_text` adapter for custom serializers holds 256 bytes.

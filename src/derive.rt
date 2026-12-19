@@ -834,14 +834,22 @@ macro_rules! record {
 
     // Normalize implicit keys before writing, lookup and strict validation.
     // Directional options stay ahead of the key. Aliases remain literal.
+    (@apply $rule:tt [$($action:tt)*] $field:ident; with = $module:ident $(:: $part:ident)* $(, $($tail:tt)*)?) => {
+        $crate::record!(@apply $rule [$($action)*] $field;
+            serialize_with = $module $(:: $part)* ::serialize,
+            deserialize_with = $module $(:: $part)* ::deserialize $(, $($tail)*)?)
+    };
+    (@position $input:ident, $index:ident, $ty:ty; with = $module:ident $(:: $part:ident)* $(, $($tail:tt)*)?) => {
+        $crate::record!(@position $input, $index, $ty; deserialize_with = $module $(:: $part)* ::deserialize $(, $($tail)*)?)
+    };
     (@apply [] [$($action:tt)*] $field:ident; $($opt:tt)*) => {
         $crate::record!($($action)* $($opt)*)
     };
-    (@apply $rule:tt [$($action:tt)*] $field:ident; serialize_with = $hook:ident $(, $($tail:tt)*)?) => {
-        $crate::record!(@apply $rule [$($action)* serialize_with = $hook,] $field; $($($tail)*)?)
+    (@apply $rule:tt [$($action:tt)*] $field:ident; serialize_with = $hook:ident $(:: $segment:ident)* $(, $($tail:tt)*)?) => {
+        $crate::record!(@apply $rule [$($action)* serialize_with = $hook $(:: $segment)*,] $field; $($($tail)*)?)
     };
-    (@apply $rule:tt [$($action:tt)*] $field:ident; deserialize_with = $hook:ident $(, $($tail:tt)*)?) => {
-        $crate::record!(@apply $rule [$($action)* deserialize_with = $hook,] $field; $($($tail)*)?)
+    (@apply $rule:tt [$($action:tt)*] $field:ident; deserialize_with = $hook:ident $(:: $segment:ident)* $(, $($tail:tt)*)?) => {
+        $crate::record!(@apply $rule [$($action)* deserialize_with = $hook $(:: $segment)*,] $field; $($($tail)*)?)
     };
     (@apply $rule:tt [$($action:tt)*] $field:ident; skip_serializing_if = $pred:ident $(, $($tail:tt)*)?) => {
         $crate::record!(@apply $rule [$($action)* skip_serializing_if = $pred,] $field; $($($tail)*)?)
@@ -952,44 +960,44 @@ macro_rules! record {
     // uses the regular field names. Defaults bypass the decoder.
     (@wire_name $field:ident) => { core::stringify!($field) };
     (@wire_name $field:ident $name:tt) => { $name };
-    (@claim $key:ident, $field:ident: $ty:ty; serialize_with = $hook:ident $(, $($rest:tt)*)?) => {
+    (@claim $key:ident, $field:ident: $ty:ty; serialize_with = $hook:ident $(:: $segment:ident)* $(, $($rest:tt)*)?) => {
         $crate::record!(@claim $key, $field: $ty; $($($rest)*)?)
     };
-    (@claim $key:ident, $field:ident: $ty:ty; deserialize_with = $hook:ident $(, $($rest:tt)*)?) => {
+    (@claim $key:ident, $field:ident: $ty:ty; deserialize_with = $hook:ident $(:: $segment:ident)* $(, $($rest:tt)*)?) => {
         $crate::record!(@claim $key, $field: $ty; $($($rest)*)?)
     };
-    (@write $out:ident, $owner:ident, $field:ident; deserialize_with = $hook:ident $(, $($rest:tt)*)?) => {
+    (@write $out:ident, $owner:ident, $field:ident; deserialize_with = $hook:ident $(:: $segment:ident)* $(, $($rest:tt)*)?) => {
         $crate::record!(@write $out, $owner, $field; $($($rest)*)?)
     };
-    (@write $out:ident, $owner:ident, $field:ident; serialize_with = $hook:ident
-        $(, deserialize_with = $decode:ident)? $(, rename = $name:tt)? $(, alias = $alias:literal)* $(, default = $init:expr)?) => {{
+    (@write $out:ident, $owner:ident, $field:ident; serialize_with = $hook:ident $(:: $segment:ident)*
+        $(, deserialize_with = $decode:ident $(:: $part:ident)*)? $(, rename = $name:tt)? $(, alias = $alias:literal)* $(, default = $init:expr)?) => {{
         let key = $crate::record!(@bytes $crate::record!(@wire_name $field $($name)?));
         if let Err(e) = $out.serialize_str(&key.0, key.1) { return Err(e); }
-        if let Err(e) = $hook(&$owner.$field, $out) { return Err(e); }
+        if let Err(e) = $hook $(:: $segment)*(&$owner.$field, $out) { return Err(e); }
     }};
-    (@flat $input:ident, $d:ident, $owner:ident, $field:ident: $ty:ty; serialize_with = $hook:ident $(, $($rest:tt)*)?) => {
+    (@flat $input:ident, $d:ident, $owner:ident, $field:ident: $ty:ty; serialize_with = $hook:ident $(:: $segment:ident)* $(, $($rest:tt)*)?) => {
         $crate::record!(@flat $input, $d, $owner, $field: $ty; $($($rest)*)?)
     };
-    (@flat $input:ident, $d:ident, $owner:ident, $field:ident: $ty:ty; deserialize_with = $hook:ident
+    (@flat $input:ident, $d:ident, $owner:ident, $field:ident: $ty:ty; deserialize_with = $hook:ident $(:: $segment:ident)*
         $(, rename = $name:tt)? $(, alias = $alias:literal)* $(, default = $init:expr)?) => {{
         let found = $crate::record!(@find $input, $crate::record!(@wire_name $field $($name)?), [$($alias),*]);
         match found {
-            Ok(item) => match $crate::Deserializer::deserialize_with::<$ty>(&item, $hook) { Ok(v) => v, Err(e) => return Err(e) },
+            Ok(item) => match $crate::Deserializer::deserialize_with::<$ty>(&item, $hook $(:: $segment)*) { Ok(v) => v, Err(e) => return Err(e) },
             Err($crate::Error::MissingKey) => $crate::record!(@hook_missing $($init)?),
             Err(e) => return Err(e),
         }
     }};
     (@hook_missing) => { return Err($crate::Error::MissingKey) };
     (@hook_missing $init:expr) => { $init };
-    (@position $input:ident, $index:ident, $ty:ty; serialize_with = $hook:ident $(, $($rest:tt)*)?) => {
+    (@position $input:ident, $index:ident, $ty:ty; serialize_with = $hook:ident $(:: $segment:ident)* $(, $($rest:tt)*)?) => {
         $crate::record!(@position $input, $index, $ty; $($($rest)*)?)
     };
-    (@position $input:ident, $index:ident, $ty:ty; deserialize_with = $hook:ident
+    (@position $input:ident, $index:ident, $ty:ty; deserialize_with = $hook:ident $(:: $segment:ident)*
         $(, rename = $name:tt)? $(, alias = $alias:literal)* $(, default = $init:expr)?) => {{
         if $index < $input.len() {
             let item = match $input.get_index($index) { Ok(v) => v, Err(e) => return Err(e) };
             $index += 1;
-            match $crate::Deserializer::deserialize_with::<$ty>(&item, $hook) { Ok(v) => v, Err(e) => return Err(e) }
+            match $crate::Deserializer::deserialize_with::<$ty>(&item, $hook $(:: $segment)*) { Ok(v) => v, Err(e) => return Err(e) }
         } else {
             $crate::record!(@absent $($init)?)
         }

@@ -378,7 +378,12 @@ takes `&D` for `D: ravel::Deserializer` and returns
 `Result<Flag, ravel::Error>`. Use `input.deserialize_value::<u8>()`
 to read the wire value before validating it.
 
-Either hook can stand alone. Give function identifiers in the order
+For a pair of functions named `serialize` and `deserialize` in the same
+module, use `#[ravel(with = binary)]`. See the [binary adapter](tests/derive/binary.rt).
+Nested paths such as `with = codecs::binary` work too. Each function
+has the same signature as its corresponding hook above.
+
+Either hook can stand alone. Give function paths in the order
 shown, followed by optional rename, aliases and default. A missing field
 with a custom decoder requires an explicit default to be accepted, even
 for an optional type. Defaults bypass the decoder. A present null goes

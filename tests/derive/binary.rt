@@ -1,0 +1,10 @@
+// Reuse the same conversion for all fields that use this wire format.
+use super::Flag;
+
+pub fn serialize<S: ravel::Serializer>(v: &Flag, out: &mut S) -> Result<(), ravel::Error> {
+    super::write_flag(v, out)
+}
+
+pub fn deserialize<D: ravel::Deserializer>(input: &D) -> Result<Flag, ravel::Error> {
+    super::read_flag(input)
+}
