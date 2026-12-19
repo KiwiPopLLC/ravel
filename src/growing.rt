@@ -95,3 +95,12 @@ impl<T: Deserialize> Deserialize for Growable<T> {
         Ok(out)
     }
 }
+
+impl<T> Growable<T> {
+    pub fn as_slice(&self) -> &[T] {
+        if self.len == 0 { return &[]; }
+        // A nonempty sequence owns an aligned mapping containing exactly
+        // this initialized prefix. Mutation or relocation needs &mut self.
+        unsafe { core::slice::from_raw_parts(self.data, self.len) }
+    }
+}

@@ -8,6 +8,12 @@ pub trait Serialize {
 }
 
 pub trait Serializer {
+    /// Override for dynamically sized text and number tokens beyond 128 bytes.
+    fn serialize_scalar(&mut self, value: &crate::DynamicValue<'_>) -> Result<(), Error> {
+        let mut buf = [0u8; 128];
+        let n = match crate::Deserializer::copy_to(value, &mut buf) { Ok(n) => n, Err(e) => return Err(e) };
+        if value.is_string() { self.serialize_str(&buf, n) } else { self.serialize_number(&buf, n) }
+    }
     fn serialize_unit(&mut self) -> Result<(), Error>;
     fn serialize_bool(&mut self, value: bool) -> Result<(), Error>;
     fn serialize_str<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), Error>;

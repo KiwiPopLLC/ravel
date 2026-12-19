@@ -159,6 +159,21 @@ zeros, exponent signs and values larger than a machine integer.
 of an integer without converting through floating point. Borrowed document
 numbers remain limited by the document's byte capacity.
 
+## Grow a tree
+
+Use `DynamicDocument::new()` as a serializer to grow node and scalar storage
+on demand. A complete tree owns both page mappings. `root()` borrows a
+`DynamicValue` and rejects incomplete documents. Use the `Deserializer`
+methods for indexed access and typed decoding. `get` selects the final
+matching key. Entry iteration and replay retain repeated keys in original
+order. Fixed `Document` keeps its existing ambiguity checks.
+
+A dynamic subtree serializes iteratively. Implement `Serializer::serialize_scalar`
+for tokens longer than the default 128-byte scratch buffer. Use `byte(i)`
+for individual decoded string or exact numeric bytes. Dynamic documents
+and the JSON writer accept long tokens. Discard a document after an
+allocation failure. Dropping it releases the mappings without recursion.
+
 ## Borrow a tree
 
 `Document<E, B>` is caller-owned storage. Each scalar costs one of the `E` event slots. Each array or object costs two plus its contents, including a string per key. The `B` bytes hold all decoded strings, keys and decimal spellings together. There is no separate depth limit. Choose capacities to fit the stack. `to_value` resets the document on entry and clears it on failure. Direct calls on the serializer may leave an unfinished document. Call `clear` before retrying.
