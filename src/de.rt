@@ -1,10 +1,10 @@
 use crate::{Document, Error, Text, Kind, Optional};
 
-pub trait Deserialize {
+pub trait Deserialize: Drop {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error>;
 }
 
-pub trait Deserializer {
+pub trait Deserializer: Drop {
     fn kind(&self) -> Kind;
     fn len(&self) -> usize;
     fn get<const N: usize>(&self, key: &[u8; N], len: usize) -> Result<Self, Error>;
@@ -43,7 +43,10 @@ pub trait Deserializer {
             Err(e) => Err(e),
         }
     }
+}
 
+/// Separate generic helpers keep the proof dependencies between traits acyclic.
+pub trait DeserializerExt: Deserializer {
     fn deserialize_any<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
         crate::visit::dispatch(self, visitor)
     }
@@ -62,6 +65,8 @@ pub trait Deserializer {
         }
     }
 }
+
+impl<S: Deserializer> DeserializerExt for S {}
 
 pub fn from_value<T: Deserialize, const E: usize, const B: usize>(
     document: &Document<E, B>,

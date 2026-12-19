@@ -7,6 +7,7 @@ A format-independent serialization library for [Rattle](https://github.com/anthr
 Import the traits and derive macros together. The [compiled examples](tests/derive.rt) cover named structs, including simple generic parameters, and enums. The [shape tests](tests/shapes.rt) show how to mix unit, newtype and named variants.
 
 ```rattle
+#![dialect(Rust)]
 use ravel::{Serialize, Deserialize};
 
 #[derive(Serialize, Deserialize)]
@@ -18,7 +19,7 @@ struct Item { id: u64, state: State }
 
 Field order determines write order. On read, fields are selected by name, unknown fields are ignored, and a required missing field or ambiguous name is an error. Unit variants use their names as strings. A single-payload variant such as `Count(3)` maps to a one-entry object like `{"Count":3}`. A named variant such as `Opened { id: Id(42), active: true }` maps to `{"Opened":{"id":42,"active":true}}`. A single-field tuple struct such as `struct Id(u32);` uses the inner value's representation. Unrecognized tags return `Error::UnknownVariant`. Encoded names may use up to 128 UTF-8 bytes.
 
-Use `record!` to define a struct with custom field mappings. Rattle Stage 0 rejects arbitrary attributes on ordinary derived fields, so these options are consumed by the enclosing macro.
+Use `record!` to define a struct with custom field mappings. These options are consumed by the enclosing macro.
 
 ```rattle
 ravel::record! {
@@ -35,9 +36,13 @@ ravel::record! {
 }
 ```
 
-A default is evaluated only for a missing key. It never hides invalid input. A skipped field is omitted when serializing and initialized from the expression when reading, even if the input supplied a value. Use distinct wire names. For variants with multiple unnamed fields or custom validation, write the traits directly. Derived code needs `core::stringify!`, string length and byte access. The [bootstrap core](bootstrap/core/lib.rt) supplies them for these tests.
+A default is evaluated only for a missing key. It never hides invalid input. A skipped field is omitted when serializing and initialized from the expression when reading, even if the input supplied a value. Use distinct wire names. For variants with multiple unnamed fields or custom validation, write the traits directly. Derived code needs `core::stringify!`, string length and byte access. The pinned standard core supplies them.
 
 ## Serialize and deserialize
+
+For generic field, element and visitor methods, import `ravel::SerializerExt` or `ravel::DeserializerExt` alongside the base traits. Every serializer and deserializer gets these helpers automatically. Keep implementations of the primitive operations on the base traits. The separation avoids circular proof dependencies.
+
+In plain Rattle, types that implement `Deserialize` or `Deserializer` must implement `Drop`. The example derives above use the Rust dialect, which supplies this automatically.
 
 Implement `Serialize::serialize` once for a type. A `Serializer` accepts scalars, sequences and maps. A struct calls `serialize_struct`, writes each `serialize_field`, then calls `end`. Implement `Deserialize::deserialize` to read named fields or sequence elements from a `Deserializer`. See [a custom struct with a full-width signed and unsigned field](tests/tree.rt) and [a visitor that accepts multiple shapes](tests/access.rt).
 
@@ -86,7 +91,7 @@ digits the parser records whether a discarded digit was nonzero to
 resolve exact midpoints. It rejects tokens longer than one billion bytes.
 The [tests](tests/floats.rt) include adjacent binary values, decimal
 midpoints, overflow and a tie broken by the last digit of an 840-byte token.
-The bootstrap implements `to_bits` and `from_bits` for both float types.
+The standard core implements `to_bits` and `from_bits` for both float types.
 
 ### Exact decimals
 
@@ -127,18 +132,15 @@ A missing field yields `Error::Missing(key)`. A present field of another type yi
 
 ## Build and test
 
-All executable source, including the tests, is Rattle. The [crates](crates)
-file lists crate roots and their dependencies in the format read by the
-[pinned Rattle Stage 0 compiler](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/reference/stage0).
+Use the self-hosted compiler from [Rattle 3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56). Keep the upstream checkout named `rattle` beside `ravel` and `ravel-json`. The manifest uses the upstream standard core. Run the following from this repository for a quick test on x86-64 Linux.
 
-Build AnTT for that revision. Set `ANTT` to its absolute executable path
-and `X86_MODEL` to the checkout’s `x86-model` directory. Use paths without
-spaces and a fresh `WORK` directory for each build. Point `SKIPPED` and
-`UNCOMPILED` at an empty file so unsupported items fail the build.
+```bash
+mapfile -t inputs < <(sed 's/ /=/; s/ /,/g' crates)
+rattle build --unproved --library-crates core --crate-name app --output ./test-app "${inputs[@]}" && ./test-app
+```
 
-From the repository root, invoke the compiler as
-`stage0.sh --unproved crates ./test-app`. Check that the compiler reports
-`skipped`, `uncompiled` and `stubs` are empty. Run `./test-app` on x86-64
-Linux or `qemu-x86_64 -cpu max ./test-app` on ARM Linux. A zero exit
-status means the tests passed. Stage 0 does not verify source contracts
-or borrowing. Use trusted local fixtures only.
+### Proof scope
+
+The fast test skips verification. A verified build must pass the contracts, theorem and typing steps for the libraries, then check the application's theorem and Linux verdict. Include [proofs/Lib.antt](proofs/Lib.antt) as `--antt Lib.antt=proofs/Lib.antt` in this library's theorem step. It selects the standard core tactic.
+
+The crate root uses plain Rattle. Modules marked `#![dialect(Rust)]` use runtime bounds and arithmetic checks, and integer casts there can truncate. The proof covers safety under the declared contracts. It allows panics and does not establish complete format correctness. Run the test program as a separate behavior check.

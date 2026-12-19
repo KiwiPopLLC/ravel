@@ -1,3 +1,4 @@
+use ravel::{DeserializerExt, SerializerExt};
 use ravel::{Serialize, Serializer, Deserialize, Deserializer, Error, Document, to_value, from_value};
 
 struct Item { signed: i64, unsigned: u64, flag: bool }

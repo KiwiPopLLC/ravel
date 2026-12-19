@@ -1,3 +1,4 @@
+#![dialect(Rust)]
 //! Decimal text keeps precision and exponent spelling through a round trip.
 use crate::Error;
 
@@ -138,7 +139,7 @@ fn format_wide(mut v: u128, neg: bool) -> Decimal {
 }
 
 /// Owned validated decimal spelling. Keep fractions and exponents exact.
-#[derive(Copy)]
+#[derive(Clone, Copy)]
 pub struct Decimal { bytes: [u8; 128], len: usize }
 
 impl Decimal {

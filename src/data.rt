@@ -1,12 +1,13 @@
+#![dialect(Rust)]
 //! A bounded document stores each value once, in preorder. Each opening
 //! token also points past its subtree, so skipping a subtree is constant time.
 use crate::{Error, Text, Serializer, Deserializer, number_end, utf8_error};
 use crate::number::magnitude;
 
-#[derive(Copy)]
+#[derive(Clone, Copy)]
 pub enum Kind { Null, Bool, Number, String, Array, Object, End }
 
-#[derive(Copy)]
+#[derive(Clone, Copy)]
 struct Node {
     kind: Kind,
     // Payload offset for strings and numbers, parent for containers.
@@ -126,7 +127,7 @@ impl<const E: usize, const B: usize> Serializer for Document<E, B> {
     }
 }
 
-#[derive(Copy)]
+#[derive(Clone, Copy)]
 pub struct ValueRef<'a, const E: usize, const B: usize> {
     doc: &'a Document<E, B>,
     index: usize,

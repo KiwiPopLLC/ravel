@@ -2,6 +2,7 @@
 mod record;
 pub use record::Record;
 
+#[derive(Drop)]
 pub enum Error {
     TypeMismatch,
     UnknownVariant,
@@ -50,7 +51,8 @@ pub fn utf8_error<const N: usize>(bytes: &[u8; N], len: usize) -> usize
     len
 }
 
-#[derive(Copy)]
+#[derive(Clone, Copy)]
+#[derive(Drop)]
 pub struct Text {
     bytes: [u8; 128],
     len: usize,
@@ -74,7 +76,7 @@ impl Text {
     pub fn bytes(&self) -> &[u8; 128] { &self.bytes }
 
     pub fn same(&self, right: &Text) -> bool {
-        if self.len != right.len { return false; }
+        if self.len > 128 || self.len != right.len { return false; }
         let mut i = 0usize;
         while i < self.len {
             if self.bytes[i] != right.bytes[i] { return false; }
@@ -84,11 +86,13 @@ impl Text {
     }
 }
 
-#[derive(Copy)]
+#[derive(Clone, Copy)]
+#[derive(Drop)]
 pub enum Token { Integer(i32), Open, Close }
 
 /// A list of signed integers and lists. The outer brackets are implicit.
-#[derive(Copy)]
+#[derive(Clone, Copy)]
+#[derive(Drop)]
 pub struct List {
     tokens: [Token; 64],
     len: usize,
@@ -101,7 +105,7 @@ impl List {
     }
 
     pub fn push(&mut self, token: Token) -> Result<(), Error> {
-        if self.len == 64 { return Err(Error::Capacity); }
+        if self.len >= 64 || self.depth >= 64 { return Err(Error::Capacity); }
         match token {
             Token::Open => self.depth += 1,
             Token::Close => {
@@ -117,16 +121,19 @@ impl List {
 
     pub fn len(&self) -> usize { self.len }
     pub fn at(&self, i: usize) -> Result<Token, Error> {
-        if i < self.len { Ok(self.tokens[i]) } else { Err(Error::Index) }
+        if i < self.len && i < 64 { Ok(self.tokens[i]) } else { Err(Error::Index) }
     }
 }
 
-#[derive(Copy)]
+#[derive(Clone, Copy)]
+#[derive(Drop)]
 pub enum Value { String(Text), Integer(i32), List(List) }
 
-#[derive(Copy)]
+#[derive(Clone, Copy)]
+#[derive(Drop)]
 pub enum Field { Empty, Named(Text, Value) }
 
+#[derive(Drop)]
 pub struct Object {
     fields: [Field; 8],
     len: usize,
@@ -137,12 +144,12 @@ impl Object {
     pub fn len(&self) -> usize { self.len }
 
     pub fn field(&self, i: usize) -> Result<&Field, Error> {
-        if i < self.len { Ok(&self.fields[i]) } else { Err(Error::Index) }
+        if i < self.len && i < 8 { Ok(&self.fields[i]) } else { Err(Error::Index) }
     }
 
     fn index(&self, key: &Text) -> usize {
         let mut i = 0usize;
-        while i < self.len {
+        while i < self.len && i < 8 {
             if let Field::Named(k, _) = &self.fields[i] {
                 if k.same(key) { return i; }
             }
@@ -153,7 +160,7 @@ impl Object {
 
     pub fn put(&mut self, key: Text, value: Value) -> Result<(), Error> {
         if self.index(&key) != self.len { return Err(Error::Duplicate(key)); }
-        if self.len == 8 { return Err(Error::Capacity); }
+        if self.len >= 8 { return Err(Error::Capacity); }
         if let Value::List(list) = &value {
             if list.depth != 0 { return Err(Error::Unbalanced); }
         }
@@ -164,7 +171,7 @@ impl Object {
 
     pub fn get(&self, key: Text) -> Result<Value, Error> {
         let i = self.index(&key);
-        if i < self.len {
+        if i < self.len && i < 8 {
             if let Field::Named(_, value) = &self.fields[i] { return Ok(*value); }
         }
         Err(Error::Missing(key))
@@ -186,8 +193,8 @@ mod ser;
 mod de;
 pub use number::{number_end, Decimal};
 pub use data::{Document, Kind, ValueRef, Children};
-pub use ser::{Serialize, Serializer, Optional, to_value};
-pub use de::{Deserialize, Deserializer, from_value};
+pub use ser::{Serialize, SerializerExt, Serializer, Optional, to_value};
+pub use de::{Deserialize, DeserializerExt, Deserializer, from_value};
 
 mod integers;
 mod visit;

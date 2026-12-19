@@ -1,3 +1,4 @@
+#![dialect(Rust)]
 //! IEEE binary32 and binary64 conversion through exact unsigned ratios.
 mod big;
 mod parse;
@@ -6,7 +7,7 @@ mod print;
 use self::big::Big;
 use crate::{Decimal, Deserialize, Deserializer, Error, Serialize, Serializer};
 
-#[derive(Copy)]
+#[derive(Clone, Copy)]
 struct Format { fraction: i32, bias: i32, sign: u64, infinity: u64 }
 const DOUBLE: Format = Format {
     fraction: 52, bias: 1023, sign: 9223372036854775808, infinity: 9218868437227405312,
@@ -16,6 +17,7 @@ const SINGLE: Format = Format {
 };
 
 pub(crate) fn read_f32<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> Result<f32, Error> {
+    if start >= end || end > N { return Err(Error::Number); }
     match parse::parse(bytes, start, end, SINGLE) {
         Ok(bits) => Ok(f32::from_bits(bits as u32)),
         Err(e) => Err(e),
@@ -42,6 +44,7 @@ impl Deserialize for f32 {
 }
 
 pub(crate) fn read_f64<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> Result<f64, Error> {
+    if start >= end || end > N { return Err(Error::Number); }
     match parse::parse(bytes, start, end, DOUBLE) {
         Ok(bits) => Ok(f64::from_bits(bits)),
         Err(e) => Err(e),
