@@ -4,7 +4,7 @@
 #[macro_export]
 macro_rules! Serialize {
     derive() ($vis:vis struct $name:ident $(<$($param:ident),+>)? { $($fv:vis $field:ident: $ty:ty),* $(,)? }) => {
-        $crate::record!(@serialize $name $(<$($param),+>)? $(($field) [])*);
+        $crate::record!(@serialize [] $name $(<$($param),+>)? $(($field) [])*);
     };
     derive() ($vis:vis struct $name:ident ($fv:vis $ty:ty);) => {
         impl $crate::Serialize for $name {
@@ -32,7 +32,7 @@ macro_rules! Serialize {
 #[macro_export]
 macro_rules! Deserialize {
     derive() ($vis:vis struct $name:ident $(<$($param:ident),+>)? { $($fv:vis $field:ident: $ty:ty),* $(,)? }) => {
-        $crate::record!(@deserialize [] $name $(<$($param),+>)? $(($field: $ty) [])*);
+        $crate::record!(@deserialize [] [] $name $(<$($param),+>)? $(($field: $ty) [])*);
     };
     derive() ($vis:vis struct $name:ident ($fv:vis $ty:ty);) => {
         impl $crate::Deserialize for $name {
@@ -508,22 +508,72 @@ macro_rules! record {
         }
     };
 
+    (#[ravel(rename_all = $rule:tt)] $vis:vis struct $name:ident { $($body:tt)* }) => {
+        $crate::record!(@named [$rule] [] $vis struct $name { $($body)* });
+    };
+    (#[ravel(rename_all = $rule:tt, deny_unknown_fields)] $vis:vis struct $name:ident { $($body:tt)* }) => {
+        $crate::record!(@named [$rule] [strict] $vis struct $name { $($body)* });
+    };
+    (#[ravel(deny_unknown_fields, rename_all = $rule:tt)] $vis:vis struct $name:ident { $($body:tt)* }) => {
+        $crate::record!(@named [$rule] [strict] $vis struct $name { $($body)* });
+    };
+    (@rule "lowercase") => { $crate::case::Rule::Identity };
+    (@rule "snake_case") => { $crate::case::Rule::Identity };
+    (@rule "UPPERCASE") => { $crate::case::Rule::Upper };
+    (@rule "SCREAMING_SNAKE_CASE") => { $crate::case::Rule::Upper };
+    (@rule "PascalCase") => { $crate::case::Rule::Pascal };
+    (@rule "camelCase") => { $crate::case::Rule::Camel };
+    (@rule "kebab-case") => { $crate::case::Rule::Kebab };
+    (@rule "SCREAMING-KEBAB-CASE") => { $crate::case::Rule::ScreamingKebab };
+    (@key $rule:tt $field:ident) => {{
+        let raw = $crate::record!(@bytes core::stringify!($field));
+        match $crate::case::field($crate::record!(@rule $rule), raw.0, raw.1) {
+            Ok(v) => v, Err(e) => return Err(e),
+        }
+    }};
+
+    // Normalize implicit keys before writing, lookup and strict validation.
+    // Directional options stay ahead of the key. Aliases remain literal.
+    (@apply [] [$($action:tt)*] $field:ident; $($opt:tt)*) => {
+        $crate::record!($($action)* $($opt)*)
+    };
+    (@apply $rule:tt [$($action:tt)*] $field:ident; skip_serializing_if = $pred:ident $(, $($tail:tt)*)?) => {
+        $crate::record!(@apply $rule [$($action)* skip_serializing_if = $pred,] $field; $($($tail)*)?)
+    };
+    (@apply $rule:tt [$($action:tt)*] $field:ident; skip_serializing $(, $($tail:tt)*)?) => {
+        $crate::record!(@apply $rule [$($action)* skip_serializing,] $field; $($($tail)*)?)
+    };
+    (@apply $rule:tt [$($action:tt)*] $field:ident; skip_deserializing = $init:expr $(, $($tail:tt)*)?) => {
+        $crate::record!(@apply $rule [$($action)* skip_deserializing = $init,] $field; $($($tail)*)?)
+    };
+    (@apply [$rule:tt] [$($action:tt)*] $field:ident; ) => {
+        $crate::record!($($action)* rename = ($crate::record!(@key $rule $field)))
+    };
+    (@apply [$rule:tt] [$($action:tt)*] $field:ident; alias = $($tail:tt)*) => {
+        $crate::record!($($action)* rename = ($crate::record!(@key $rule $field)), alias = $($tail)*)
+    };
+    (@apply [$rule:tt] [$($action:tt)*] $field:ident; default = $init:expr) => {
+        $crate::record!($($action)* rename = ($crate::record!(@key $rule $field)), default = $init)
+    };
+    (@apply $rule:tt [$($action:tt)*] $field:ident; $($opt:tt)*) => {
+        $crate::record!($($action)* $($opt)*)
+    };
     (#[ravel(deny_unknown_fields)] $vis:vis struct $name:ident { $($body:tt)* }) => {
-        $crate::record!(@named [strict] $vis struct $name { $($body)* });
+        $crate::record!(@named [] [strict] $vis struct $name { $($body)* });
     };
     ($vis:vis struct $name:ident { $($body:tt)* }) => {
-        $crate::record!(@named [] $vis struct $name { $($body)* });
+        $crate::record!(@named [] [] $vis struct $name { $($body)* });
     };
-    (@named [$($mode:ident)?] $vis:vis struct $name:ident {
+    (@named $rule:tt [$($mode:ident)?] $vis:vis struct $name:ident {
         $($(#[ravel($($option:tt)*)])? $fv:vis $field:ident: $ty:ty),* $(,)?
     }) => {
         #[derive(Drop)]
         $vis struct $name { $($fv $field: $ty,)* }
-        $crate::record!(@serialize $name $(($field) [$($($option)*)?])*);
-        $crate::record!(@deserialize [$($mode)?] $name $(($field: $ty) [$($($option)*)?])*);
+        $crate::record!(@serialize $rule $name $(($field) [$($($option)*)?])*);
+        $crate::record!(@deserialize $rule [$($mode)?] $name $(($field: $ty) [$($($option)*)?])*);
     };
 
-    (@serialize $name:ident $(<$($param:ident),+>)? $(($field:ident) [$($option:tt)*])*) => {
+    (@serialize $rule:tt $name:ident $(<$($param:ident),+>)? $(($field:ident) [$($option:tt)*])*) => {
         impl $(<$($param: $crate::Serialize),+>)? $crate::Serialize for $name $(<$($param),+>)? {
             fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
                 if let Err(e) = out.serialize_struct() { return Err(e); }
@@ -531,7 +581,7 @@ macro_rules! record {
                 out.end()
             }
             fn serialize_fields<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
-                $($crate::record!(@write out, self, $field; $($option)*);)*
+                $($crate::record!(@apply $rule [@write out, self, $field;] $field; $($option)*);)*
                 Ok(())
             }
         }
@@ -540,7 +590,7 @@ macro_rules! record {
     (@check_fields strict, $input:ident, $d:ident) => {{
         if let Err(e) = $crate::de::check_fields::<Self, $d>($input) { return Err(e); }
     }};
-    (@deserialize [$($mode:ident)?] $name:ident $(<$($param:ident),+>)? $(($field:ident: $ty:ty) [$($option:tt)*])*) => {
+    (@deserialize $rule:tt [$($mode:ident)?] $name:ident $(<$($param:ident),+>)? $(($field:ident: $ty:ty) [$($option:tt)*])*) => {
         impl $(<$($param: $crate::Deserialize + Drop),+>)? $crate::Deserialize for $name $(<$($param),+>)? {
             fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
                 match input.kind() {
@@ -561,14 +611,14 @@ macro_rules! record {
             }
 
             fn claims_field(candidate: &$crate::Text) -> Result<bool, $crate::Error> {
-                $($crate::record!(@claim candidate, $field: $ty; $($option)*);)*
+                $($crate::record!(@apply $rule [@claim candidate, $field: $ty;] $field; $($option)*);)*
                 Ok(false)
             }
 
             fn deserialize_flat<D: $crate::Deserializer, Owner: $crate::Deserialize>(input: &D) -> Result<Self, $crate::Error> {
                 match input.kind() { $crate::Kind::Object => {}, _ => return Err($crate::Error::TypeMismatch) }
                 Ok($name {
-                    $($field: $crate::record!(@flat input, D, Owner, $field: $ty; $($option)*),)*
+                    $($field: $crate::record!(@apply $rule [@flat input, D, Owner, $field: $ty;] $field; $($option)*),)*
                 })
             }
         }
@@ -620,7 +670,7 @@ macro_rules! record {
             Ok(true) => return Ok(true), Ok(false) => {}, Err(e) => return Err(e),
         }
     }};
-    (@claim $key:ident, $field:ident: $ty:ty; rename = $name:literal $(, alias = $alias:literal)* $(, default = $init:expr)?) => {{
+    (@claim $key:ident, $field:ident: $ty:ty; rename = $name:tt $(, alias = $alias:literal)* $(, default = $init:expr)?) => {{
         $crate::record!(@check_name $key, $name);
         $($crate::record!(@check_name $key, $alias);)*
     }};
@@ -649,7 +699,7 @@ macro_rules! record {
 
     // A missing sequence element requires an explicit default, even for Option.
     (@position $input:ident, $index:ident, $ty:ty; skip = $init:expr) => { $init };
-    (@position $input:ident, $index:ident, $ty:ty; rename = $key:literal $(, $($rest:tt)*)?) => {
+    (@position $input:ident, $index:ident, $ty:ty; rename = $key:tt $(, $($rest:tt)*)?) => {
         $crate::record!(@position $input, $index, $ty; $($($rest)*)?)
     };
     (@position $input:ident, $index:ident, $ty:ty; alias = $key:literal $(, $($rest:tt)*)?) => {
@@ -669,7 +719,7 @@ macro_rules! record {
 
     // A skipped field is initialized locally and needs neither trait.
     (@write $out:ident, $owner:ident, $field:ident; skip = $init:expr) => { () };
-    (@write $out:ident, $owner:ident, $field:ident; rename = $key:literal $(, alias = $alias:literal)* $(, default = $init:expr)?) => {
+    (@write $out:ident, $owner:ident, $field:ident; rename = $key:tt $(, alias = $alias:literal)* $(, default = $init:expr)?) => {
         $crate::record!(@emit $out, $owner, $field, $key)
     };
     (@write $out:ident, $owner:ident, $field:ident; alias = $first:literal $(, alias = $alias:literal)* $(, default = $init:expr)?) => {
@@ -685,7 +735,7 @@ macro_rules! record {
     }};
 
     (@read $input:ident, $field:ident: $ty:ty; skip = $init:expr) => { $init };
-    (@read $input:ident, $field:ident: $ty:ty; rename = $key:literal $(, alias = $alias:literal)* $(, default = $init:expr)?) => {
+    (@read $input:ident, $field:ident: $ty:ty; rename = $key:tt $(, alias = $alias:literal)* $(, default = $init:expr)?) => {
         $crate::record!(@lookup $input, $ty, $key, [$($alias),*] $(, $init)?)
     };
     (@read $input:ident, $field:ident: $ty:ty; alias = $first:literal $(, alias = $alias:literal)* $(, default = $init:expr)?) => {

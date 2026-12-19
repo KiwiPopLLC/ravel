@@ -8,6 +8,7 @@ pub struct App {
 
 
 pub fn test() -> u8 {
+    let rc = cases(); if rc != 0 { return rc; }
     let rc = containers(); if rc != 0 { return rc; }
     let bare = untagged();
     if bare != 0 { return bare; }
@@ -217,4 +218,27 @@ fn containers() -> u8 {
         }
         _ => 198,
     }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "camelCase", deny_unknown_fields)]
+    struct CaseUser {
+        user_id: u8,
+        #[ravel(alias = "active", default = true)]
+        is_active: bool,
+        #[ravel(rename = "count")]
+        retry_count: u8,
+    }
+}
+
+fn cases() -> u8 {
+    let mut doc = Document::<8, 64>::new();
+    if let Err(_) = to_value(&CaseUser { user_id: 7, is_active: true, retry_count: 3 }, &mut doc) { return 211; }
+    let root = match doc.root() { Ok(v) => v, _ => return 212 };
+    use ravel::Deserializer;
+    if let Err(_) = root.get(b"userId", 6) { return 213; }
+    if let Err(_) = root.get(b"isActive", 8) { return 214; }
+    if let Err(_) = root.get(b"count", 5) { return 215; }
+    let back: Result<CaseUser, ravel::Error> = from_value(&doc);
+    match back { Ok(u) => if u.user_id == 7 && u.is_active && u.retry_count == 3 { 0 } else { 216 }, _ => 217 }
 }

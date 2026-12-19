@@ -299,3 +299,17 @@ Formats that expose both named and ordered fields can override
 The default requires an array. Tuples still reject length mismatches
 with `Error::Index`. This lets the Raxum path adapter decode a route's
 captures by name or in pattern order.
+
+### Naming all fields
+
+Use `#[ravel(rename_all = "camelCase")]` above a named struct inside
+`ravel::record!` to map `user_id` to `userId` in both directions.
+The supported Serde field rules are `lowercase`, `UPPERCASE`, `PascalCase`,
+`camelCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case` and
+`SCREAMING-KEBAB-CASE`. As in Serde, lowercase and snake_case leave
+field identifiers unchanged. Case conversion affects ASCII letters.
+
+An explicit field rename overrides the rule. Aliases still refer to
+literal input keys. Combine with `deny_unknown_fields` in the same
+container attribute. Positional decoding is unchanged. The rule applies
+to this struct's fields only. Enum variant renaming remains unsupported.

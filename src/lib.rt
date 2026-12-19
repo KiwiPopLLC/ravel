@@ -74,6 +74,7 @@ impl Text {
 
     pub fn len(&self) -> usize { self.len }
     pub fn bytes(&self) -> &[u8; 128] { &self.bytes }
+    pub fn as_bytes(&self) -> &[u8; 128] { self.bytes() }
 
     pub fn same(&self, right: &Text) -> bool {
         if self.len != right.len { return false; }
@@ -188,6 +189,7 @@ mod data;
 pub mod ser;
 pub mod de;
 pub mod tagged;
+pub mod case;
 pub use number::{number_end, Decimal};
 pub use data::{Entries, Document, Kind, ValueRef, Children};
 pub use ser::{Serialize, Serializer, Optional, to_value};
