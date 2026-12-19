@@ -329,10 +329,25 @@ ravel::record! {
 ```
 
 The wire names are `start_now` and `h_t_t_p_ready`. As in Serde, each
-capital begins a word. Variant fields retain their original names.
+capital begins a word. Variant fields retain their original names by default.
 The conversion handles ASCII letters and returns `Error::Capacity` if
-separator insertion exceeds 128 bytes. Per-variant overrides and
-`rename_all_fields` are not implemented.
+separator insertion exceeds 128 bytes. Use `rename_all_fields` to apply a separate
+struct field rule to every named variant.
+
+```rust
+ravel::record! {
+    #[ravel(tag = "event_type", rename_all = "snake_case", rename_all_fields = "camelCase")]
+    enum Event { CreateUser { user_id: u8 }, NoOp }
+}
+```
+
+The first variant above encodes as `{"event_type":"create_user","userId":1}`
+for user 1. External, internal, adjacent and untagged enums support the
+field rule. Tag and content keys stay literal. Tuple elements and nested
+types retain their own representations. A field renamed to the internal
+tag produces `Error::DuplicateKey` during encoding and decoding. Serde can
+diagnose this at derive time. Per-variant and individual variant field
+overrides remain unsupported.
 
 ### Binary values
 

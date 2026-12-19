@@ -250,6 +250,7 @@ ravel::record! {
 }
 
 fn named_variants() -> u8 {
+    let rc = renamed_collision(); if rc != 0 { return rc; }
     use ravel::Deserializer;
     let mut doc = Document::<16, 96>::new();
     let user = CaseUser { user_id: 3, is_active: true, retry_count: 0 };
@@ -267,4 +268,25 @@ fn named_variants() -> u8 {
     match ravel::case::variant(ravel::case::VariantRule::Snake, &capitals, 64) {
         Ok((_, 127)) => 0, _ => 226,
     }
+}
+
+ravel::record! {
+    #[ravel(rename_all_fields = "kebab-case", tag = "event-type")]
+    enum AmbiguousTag { Change { event_type: u8 } }
+}
+
+fn renamed_collision() -> u8 {
+    let mut doc = Document::<16, 96>::new();
+    match to_value(&AmbiguousTag::Change { event_type: 1 }, &mut doc) {
+        Err(ravel::Error::DuplicateKey) => {}, _ => return 228,
+    }
+    let mut doc = Document::<16, 96>::new();
+    if let Err(_) = to_value(&WireFields::Change, &mut doc) { return 229; }
+    let back: Result<AmbiguousTag, ravel::Error> = from_value(&doc);
+    match back { Err(ravel::Error::DuplicateKey) => 0, _ => 230 }
+}
+
+ravel::record! {
+    #[ravel(tag = "event-type")]
+    enum WireFields { Change }
 }
