@@ -395,7 +395,7 @@ conflict with the internal tag.
 ### Enum overrides and input aliases
 
 Inside `record!`, use separate attributes in this order on each variant.
-All three are optional. Repeat `alias` for additional accepted names.
+The attributes are optional. Repeat `alias` for additional accepted names.
 
 ```rust
 ravel::record! {
@@ -421,8 +421,38 @@ as `{"action":"edit","user-id":2,"active":true}`. A field's explicit
 `uid` and `user-id` gives `Error::DuplicateKey`. For untagged enums the
 decoder can try the next variant. The attribute syntax is more limited
 than Serde's. Use one option per attribute in the order shown, with
-field renames before field aliases. Direction-specific enum renames
-remain unsupported.
+field renames before field aliases.
+
+### Directional names and skipped variants
+
+A variant can have different names on input and output. Put the rename
+first, then aliases, the field naming rule and finally a skip attribute.
+
+```rust
+ravel::record! {
+    enum Message {
+        #[ravel(rename(serialize = "current", deserialize = "legacy"))]
+        #[ravel(alias = "v1")]
+        Update(u8),
+        #[ravel(skip_serializing)]
+        Import(u8),
+        #[ravel(skip_deserializing)]
+        Export(u8),
+        #[ravel(skip)]
+        Local,
+    }
+}
+```
+
+Both `{"legacy":2}` and `{"v1":2}` encode back as `{"current":2}`.
+Add `current` as an alias to accept that spelling too. A one-sided
+rename leaves the other direction subject to the enum's `rename_all`.
+
+A skipped write returns `Error::UnknownVariant` before emitting the
+variant. Skipping a read removes both the name and its aliases from
+consideration. Untagged input tries the remaining alternatives in order.
+A variant with `skip` remains constructible and its payload needs neither
+wire trait. Use only one skip attribute per variant.
 
 ### Defaults and skips on named variant fields
 
@@ -456,8 +486,8 @@ locally. An input-only field can use `skip_serializing, default = expr`.
 These options apply to named fields across all four representations.
 External and internal positional input skips locally initialized fields
 without consuming an element. Untagged decoding can fall through to a
-later variant when a present value fails to decode. The options do not
-apply to tuple elements or whole variants. See [the tests](tests/derive.rt).
+later variant when a present value fails to decode. These field options do not
+apply to tuple elements. For whole variants use the skip attributes above. See [the tests](tests/derive.rt).
 
 ### Binary values
 

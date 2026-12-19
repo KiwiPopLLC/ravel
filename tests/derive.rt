@@ -8,6 +8,7 @@ pub struct App {
 
 
 pub fn test() -> u8 {
+    let code = variant_skips(); if code != 0 { return code; }
     let code = variant_options(); if code != 0 { return code; }
     let variants = named_variants(); if variants != 0 { return variants; }
     let rc = cases(); if rc != 0 { return rc; }
@@ -358,4 +359,32 @@ fn variant_options() -> u8 {
         Ok(Change::Set { local: 7, input: 8, output: 9, amount: 6 }) => 0,
         _ => 244,
     }
+}
+
+// A private variant carries data with neither wire trait.
+#[derive(Drop)]
+struct Private { id: u8 }
+
+ravel::record! {
+    enum Visibility {
+        #[ravel(skip)]
+        Private(Private),
+        #[ravel(skip_serializing)]
+        Legacy(u8),
+        #[ravel(skip_deserializing)]
+        Published(u8),
+        Public(u8),
+    }
+}
+
+fn variant_skips() -> u8 {
+    let mut doc = Document::<16, 96>::new();
+    let local = Visibility::Private(Private { id: 3 });
+    match to_value(&local, &mut doc) { Err(ravel::Error::UnknownVariant) => {}, _ => return 246 }
+    match to_value(&Visibility::Legacy(4), &mut doc) { Err(ravel::Error::UnknownVariant) => {}, _ => return 247 }
+    if let Err(_) = to_value(&Visibility::Published(4), &mut doc) { return 248; }
+    let rejected: Result<Visibility, ravel::Error> = from_value(&doc);
+    match rejected { Err(ravel::Error::UnknownVariant) => {}, _ => return 249 }
+    if let Err(_) = to_value(&Visibility::Public(5), &mut doc) { return 250; }
+    match from_value(&doc) { Ok(Visibility::Public(5)) => 0, _ => 251 }
 }

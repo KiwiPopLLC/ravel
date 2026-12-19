@@ -75,8 +75,14 @@ macro_rules! record {
     // Parse helper attributes once for every representation. Carry the
     // resolved naming options next to each variant and each named field.
     (@parse_enum [$($action:tt)*] $rule:tt $fields:tt $name:ident {
-        $($(#[ravel(rename = $wire:literal)])? $(#[ravel(alias = $alias:literal)])*
-          $(#[ravel(rename_all = $local:tt)])? $variant:ident $(($($payload:ty),+ $(,)?))?
+        $($(#[ravel(rename = $wire:literal)])?
+          $(#[ravel(rename($($directions:tt)+))])?
+          $(#[ravel(alias = $alias:literal)])*
+          $(#[ravel(rename_all = $local:tt)])?
+          $(#[ravel(skip $($both:tt)*)])?
+          $(#[ravel(skip_serializing $($ser:tt)*)])?
+          $(#[ravel(skip_deserializing $($de:tt)*)])?
+          $variant:ident $(($($payload:ty),+ $(,)?))?
           $({ $( $(#[ravel(rename = $key:literal)])? $(#[ravel(alias = $old:literal)])*
                  $(#[ravel(skip = $skip:expr)])?
                  $(#[ravel(skip_deserializing = $local_value:expr)])?
@@ -86,7 +92,8 @@ macro_rules! record {
                  $field:ident: $ty:ty),* $(,)? })?),+ $(,)?
     }) => {
         $crate::record!($($action)* $name {
-            $([$rule [$($wire)?] [$($alias)*]] [$fields $($local)?] $variant
+            $([$(skip $($both)*)? $(skip_serializing $($ser)*)? $(skip_deserializing $($de)*)?]
+              [$rule [$($wire)? $(($($directions)+))?] [$($alias)*]] [$fields $($local)?] $variant
               $(($($payload),+))? $({ $([[$($key)?] [$($old)*] [
                   $(skip = $skip)? $(skip_deserializing = $local_value)?
                   $(skip_serializing $($tail)*)?
@@ -95,12 +102,22 @@ macro_rules! record {
               ]] $field: $ty),* })?,)+
         });
     };
+    // Exclude the entire arm during expansion. A skipped payload does
+    // not need to implement the corresponding trait. Declared variants
+    // remain constructible and a skipped write reaches UnknownVariant.
+    (@allow $side:ident [] { $($arm:tt)* }) => { $($arm)* };
+    (@allow $side:ident [skip] $arm:tt) => { () };
+    (@allow write [skip_serializing] $arm:tt) => { () };
+    (@allow read [skip_deserializing] $arm:tt) => { () };
+    (@allow read [skip_serializing] { $($arm:tt)* }) => { $($arm)* };
+    (@allow write [skip_deserializing] { $($arm:tt)* }) => { $($arm)* };
+
     (@define $vis:vis enum $tag:tt $content:tt $name:ident { $($body:tt)* }) => {
         $crate::record!(@declare $vis enum $name { $($body)* });
         $crate::record!(@representation $tag $content $name { $($body)* });
     };
     (@declare $vis:vis enum $name:ident {
-        $($rule:tt $fields:tt $variant:ident $(($($payload:ty),+))?
+        $($policy:tt $rule:tt $fields:tt $variant:ident $(($($payload:ty),+))?
           $({ $($key:tt $field:ident: $ty:ty),* })?),+
         $(,)?
     }) => {
@@ -112,18 +129,20 @@ macro_rules! record {
         $crate::record!(@external_read $name { $($body)* });
     };
     (@external_write $name:ident {
-        $($rule:tt $fields:tt $variant:ident $(($($payload:ty),+ $(,)?))? $({ $($key:tt $field:ident: $ty:ty),* })?),+ $(,)?
+        $($policy:tt $rule:tt $fields:tt $variant:ident $(($($payload:ty),+ $(,)?))? $({ $($key:tt $field:ident: $ty:ty),* })?),+ $(,)?
     }) => {
         impl $crate::Serialize for $name {
             fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
-                $($crate::record!(@variant_write $rule $fields self, out, $name, $variant
-                    $(($($payload),+))? $({ $($key $field: $ty),* })?);)+
+                $($crate::record!(@allow write $policy {
+                    $crate::record!(@variant_write $rule $fields self, out, $name, $variant
+                        $(($($payload),+))? $({ $($key $field: $ty),* })?);
+                });)+
                 Err($crate::Error::UnknownVariant)
             }
         }
     };
     (@external_read $name:ident {
-        $($rule:tt $fields:tt $variant:ident $(($($payload:ty),+ $(,)?))? $({ $($key:tt $field:ident: $ty:ty),* })?),+ $(,)?
+        $($policy:tt $rule:tt $fields:tt $variant:ident $(($($payload:ty),+ $(,)?))? $({ $($key:tt $field:ident: $ty:ty),* })?),+ $(,)?
     }) => {
         impl $crate::Deserialize for $name {
             fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
@@ -139,10 +158,12 @@ macro_rules! record {
                     _ => return Err($crate::Error::TypeMismatch),
                 };
                 $(
-                    if $crate::record!(@matches $rule tag, $variant) {
-                        $crate::record!(@variant_read $fields input, $name, $variant
-                            $(($($payload),+))? $({ $($key $field: $ty),* })?);
-                    }
+                    $crate::record!(@allow read $policy {
+                        if $crate::record!(@matches $rule tag, $variant) {
+                            $crate::record!(@variant_read $fields input, $name, $variant
+                                $(($($payload),+))? $({ $($key $field: $ty),* })?);
+                        }
+                    });
                 )+
                 Err($crate::Error::UnknownVariant)
             }
@@ -150,21 +171,18 @@ macro_rules! record {
     };
     // Internally tagged variants share one object with the tag.
     (@representation [$tag:literal] [] $name:ident {
-        $($rule:tt $fields:tt $variant:ident $(($payload:ty))? $({ $($key:tt $field:ident: $ty:ty),* })?),+ $(,)?
+        $($policy:tt $rule:tt $fields:tt $variant:ident $(($payload:ty))? $({ $($key:tt $field:ident: $ty:ty),* })?),+ $(,)?
     }) => {
         impl $crate::Serialize for $name {
             fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
-                if let Err(e) = out.serialize_struct() { return Err(e); }
-                if let Err(e) = self.serialize_fields(out) { return Err(e); }
-                out.end()
+                $crate::record!(@inside_body whole self, out, $tag, $name {
+                    $($policy $rule $fields $variant $(($payload))? $({ $($key $field: $ty),* })?,)+
+                })
             }
             fn serialize_fields<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
-                let tag_key = $crate::record!(@bytes $tag);
-                $(
-                    $crate::record!(@inside_write $rule $fields self, out, tag_key, $name, $variant
-                        $(($payload))? $({ $($key $field: $ty),* })?);
-                )+
-                Err($crate::Error::UnknownVariant)
+                $crate::record!(@inside_body fields self, out, $tag, $name {
+                    $($policy $rule $fields $variant $(($payload))? $({ $($key $field: $ty),* })?,)+
+                })
             }
         }
         impl $crate::Deserialize for $name {
@@ -180,20 +198,43 @@ macro_rules! record {
                     Err(e) => return Err(e),
                 };
                 $(
-                    if $crate::record!(@matches $rule name, $variant) {
-                        $crate::record!(@inside_read $fields input, tag_key, $name, $variant
-                            $(($payload))? $({ $($key $field: $ty),* })?);
-                    }
+                    $crate::record!(@allow read $policy {
+                        if $crate::record!(@matches $rule name, $variant) {
+                            $crate::record!(@inside_read $fields input, tag_key, $name, $variant
+                                $(($payload))? $({ $($key $field: $ty),* })?);
+                        }
+                    });
                 )+
                 Err($crate::Error::UnknownVariant)
             }
         }
     };
-    (@inside_write $rule:tt $fields:tt $v:ident, $out:ident, $key:ident, $name:ident, $variant:ident ($ty:ty)) => {
+    // Begin the object only after selecting a writable variant, so even
+    // a streaming serializer emits no prefix for a rejected value.
+    (@inside_body $mode:ident $v:ident, $out:ident, $tag:literal, $name:ident {
+        $($policy:tt $rule:tt $fields:tt $variant:ident $(($payload:ty))? $({ $($key:tt $field:ident: $ty:ty),* })?,)+
+    }) => {{
+        let tag_key = $crate::record!(@bytes $tag);
+        $(
+            $crate::record!(@allow write $policy {
+                $crate::record!(@inside_write $mode $rule $fields $v, $out, tag_key, $name, $variant
+                    $(($payload))? $({ $($key $field: $ty),* })?);
+            });
+        )+
+        Err($crate::Error::UnknownVariant)
+    }};
+    (@begin_inside whole $out:ident) => {
+        if let Err(e) = $out.serialize_struct() { return Err(e); }
+    };
+    (@begin_inside fields $out:ident) => { () };
+    (@end_inside whole $out:ident) => { $out.end() };
+    (@end_inside fields $out:ident) => { Ok(()) };
+    (@inside_write $mode:ident $rule:tt $fields:tt $v:ident, $out:ident, $key:ident, $name:ident, $variant:ident ($ty:ty)) => {
         if let $name::$variant(value) = $v {
+            $crate::record!(@begin_inside $mode $out);
             $crate::record!(@tag_fields $rule $out, $key, $variant);
             if let Err(e) = <$ty as $crate::Serialize>::serialize_tagged(value, $out) { return Err(e); }
-            return Ok(());
+            return $crate::record!(@end_inside $mode $out);
         }
     };
     (@inside_read $fields:tt $input:ident, $key:ident, $name:ident, $variant:ident ($ty:ty)) => {{
@@ -201,8 +242,9 @@ macro_rules! record {
             Ok(v) => Ok($name::$variant(v)), Err(e) => Err(e),
         };
     }};
-    (@inside_write $rule:tt $fields:tt $v:ident, $out:ident, $tag_key:ident, $name:ident, $variant:ident $({ $($key:tt $field:ident: $ty:ty),* })?) => {
+    (@inside_write $mode:ident $rule:tt $fields:tt $v:ident, $out:ident, $tag_key:ident, $name:ident, $variant:ident $({ $($key:tt $field:ident: $ty:ty),* })?) => {
         if let $name::$variant $({ $($field,)* })? = $v {
+            $crate::record!(@begin_inside $mode $out);
             $crate::record!(@tag_fields $rule $out, $tag_key, $variant);
             $($(
                 let key = $crate::record!(@field_key $fields $key $field);
@@ -210,7 +252,7 @@ macro_rules! record {
                 $crate::record!(@check_aliases $tag_key, $key);
                 $crate::record!(@emit_field $key $out, key, $field);
             )*)?
-            return Ok(());
+            return $crate::record!(@end_inside $mode $out);
         }
     };
     (@inside_read $fields:tt $input:ident, $tag_key:ident, $name:ident, $variant:ident $({ $($key:tt $field:ident: $ty:ty),* })?) => {{
@@ -238,15 +280,17 @@ macro_rules! record {
 
     // Adjacent tagging puts the discriminant and payload in sibling fields.
     (@representation [$tag:literal] [$content:literal] $name:ident {
-        $($rule:tt $fields:tt $variant:ident $(($($payload:ty),+ $(,)?))? $({ $($key:tt $field:ident: $ty:ty),* })?),+ $(,)?
+        $($policy:tt $rule:tt $fields:tt $variant:ident $(($($payload:ty),+ $(,)?))? $({ $($key:tt $field:ident: $ty:ty),* })?),+ $(,)?
     }) => {
         impl $crate::Serialize for $name {
             fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
                 let key = $crate::record!(@bytes $tag);
                 let data = $crate::record!(@bytes $content);
                 $crate::record!(@distinct key, data);
-                $($crate::record!(@adj_write $rule $fields self, out, key, data, $name, $variant
-                    $(($($payload),+))? $({ $($key $field: $ty),* })?);)+
+                $($crate::record!(@allow write $policy {
+                    $crate::record!(@adj_write $rule $fields self, out, key, data, $name, $variant
+                        $(($($payload),+))? $({ $($key $field: $ty),* })?);
+                });)+
                 Err($crate::Error::UnknownVariant)
             }
         }
@@ -268,10 +312,12 @@ macro_rules! record {
                     Err(e) => return Err(e),
                 };
                 $(
-                    if $crate::record!(@matches $rule name, $variant) {
-                        $crate::record!(@adj_read $fields payload, $name, $variant
-                            $(($($payload),+))? $({ $($key $field: $ty),* })?);
-                    }
+                    $crate::record!(@allow read $policy {
+                        if $crate::record!(@matches $rule name, $variant) {
+                            $crate::record!(@adj_read $fields payload, $name, $variant
+                                $(($($payload),+))? $({ $($key $field: $ty),* })?);
+                        }
+                    });
                 )+
                 Err($crate::Error::UnknownVariant)
             }
@@ -360,19 +406,23 @@ macro_rules! record {
 
     // The input is an immutable view. Failed alternatives leave it intact.
     (@representation [untagged] [] $name:ident {
-        $($rule:tt $fields:tt $variant:ident $(($($payload:ty),+ $(,)?))? $({ $($key:tt $field:ident: $ty:ty),* })?),+ $(,)?
+        $($policy:tt $rule:tt $fields:tt $variant:ident $(($($payload:ty),+ $(,)?))? $({ $($key:tt $field:ident: $ty:ty),* })?),+ $(,)?
     }) => {
         impl $crate::Serialize for $name {
             fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
-                $($crate::record!(@bare_write $fields self, out, $name, $variant
-                    $(($($payload),+))? $({ $($key $field: $ty),* })?);)+
+                $($crate::record!(@allow write $policy {
+                    $crate::record!(@bare_write $fields self, out, $name, $variant
+                        $(($($payload),+))? $({ $($key $field: $ty),* })?);
+                });)+
                 Err($crate::Error::UnknownVariant)
             }
         }
         impl $crate::Deserialize for $name {
             fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
-                $($crate::record!(@bare_read $fields input, $name, $variant
-                    $(($($payload),+))? $({ $($key $field: $ty),* })?);)+
+                $($crate::record!(@allow read $policy {
+                    $crate::record!(@bare_read $fields input, $name, $variant
+                        $(($($payload),+))? $({ $($key $field: $ty),* })?);
+                });)+
                 Err($crate::Error::UnknownVariant)
             }
         }
@@ -901,6 +951,33 @@ macro_rules! record {
     (@variant_rule "SCREAMING_SNAKE_CASE") => { $crate::case::VariantRule::ScreamingSnake };
     (@variant_rule "kebab-case") => { $crate::case::VariantRule::Kebab };
     (@variant_rule "SCREAMING-KEBAB-CASE") => { $crate::case::VariantRule::ScreamingKebab };
+    // Select the wire name before applying the container case rule.
+    // A one-sided override leaves the other direction unchanged.
+    (@variant_key [$rule:tt [($($dirs:tt)+)] $alias:tt] $variant:ident) => {
+        $crate::record!(@direction write $rule $variant, $($dirs)+)
+    };
+    (@direction write $rule:tt $variant:ident, serialize = $out:literal $(, deserialize = $in:literal)?) => {
+        $crate::record!(@bytes $out)
+    };
+    (@direction write $rule:tt $variant:ident, deserialize = $in:literal, serialize = $out:literal) => {
+        $crate::record!(@bytes $out)
+    };
+    (@direction write $rule:tt $variant:ident, deserialize = $in:literal) => {
+        $crate::record!(@variant_key $rule $variant)
+    };
+    (@direction read $rule:tt $variant:ident, deserialize = $in:literal $(, serialize = $out:literal)?) => {
+        $crate::record!(@bytes $in)
+    };
+    (@direction read $rule:tt $variant:ident, serialize = $out:literal, deserialize = $in:literal) => {
+        $crate::record!(@bytes $in)
+    };
+    (@direction read $rule:tt $variant:ident, serialize = $out:literal) => {
+        $crate::record!(@variant_key $rule $variant)
+    };
+    (@input_key [$rule:tt [($($dirs:tt)+)] []] $variant:ident) => {
+        $crate::record!(@direction read $rule $variant, $($dirs)+)
+    };
+    (@input_key $rule:tt $variant:ident) => { $crate::record!(@variant_key $rule $variant) };
     (@variant_key [$rule:tt [$wire:literal] $alias:tt] $variant:ident) => { $crate::record!(@bytes $wire) };
     (@variant_key [$rule:tt [] $alias:tt] $variant:ident) => { $crate::record!(@variant_key $rule $variant) };
     (@variant_key [] $variant:ident) => { $crate::record!(@bytes core::stringify!($variant)) };
@@ -916,7 +993,7 @@ macro_rules! record {
             $(|| $crate::record!(@matches [[] [$alias] []] $tag, $variant))+
     }};
     (@matches $rule:tt $tag:ident, $variant:ident) => {{
-        let key = $crate::record!(@variant_key $rule $variant);
+        let key = $crate::record!(@input_key $rule $variant);
         match $crate::Text::from_bytes(&key.0, key.1) {
             Ok(expected) => $tag.same(&expected),
             Err(e) => return Err(e),
