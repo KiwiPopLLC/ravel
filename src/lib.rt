@@ -187,6 +187,7 @@ mod float;
 mod data;
 pub mod ser;
 pub mod de;
+pub mod tagged;
 pub use number::{number_end, Decimal};
 pub use data::{Entries, Document, Kind, ValueRef, Children};
 pub use ser::{Serialize, Serializer, Optional, to_value};

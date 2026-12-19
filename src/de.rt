@@ -1,6 +1,7 @@
 use crate::{Document, Error, Text, Kind, Optional};
 
 pub trait Deserialize {
+    fn deserialize_tagged<D: Deserializer>(input: &D) -> Result<Self, Error> { Self::deserialize(input) }
     /// Named fields, including aliases, consumed before a catch-all map.
     fn claims_field(key: &crate::Text) -> Result<bool, Error> { Ok(false) }
 
@@ -222,6 +223,10 @@ impl Deserialize for Text {
 }
 
 impl Deserialize for () {
+    fn deserialize_tagged<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        if let Kind::Object = input.kind() { if input.len() == 0 { return Ok(()); } }
+        Err(Error::TypeMismatch)
+    }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
         match input.kind() { Kind::Null => Ok(()), _ => Err(Error::TypeMismatch) }
     }

@@ -16,6 +16,7 @@ enum Event {
 }
 
 pub fn run() -> u8 {
+    let rc = wrapped(); if rc != 0 { return rc; }
     let code = tagged();
     if code != 0 { return code; }
     let mut doc = Document::<64, 256>::new();
@@ -113,4 +114,41 @@ ravel::record! {
 ravel::record! {
     #[ravel(tag = "kind")]
     enum Duplicate { Item { kind: u8 } }
+}
+
+ravel::record! {
+    #[ravel(deny_unknown_fields)]
+    struct StrictUser {
+        #[ravel(alias = "uid")]
+        id: u8,
+        #[ravel(default = false)]
+        active: bool,
+    }
+}
+ravel::record! {
+    #[ravel(tag = "kind")]
+    enum Wrapped { User(StrictUser), Map(ravel::Map<u32, 2>), Bad(u32), Unit(()) }
+}
+
+fn wrapped() -> u8 {
+    let mut doc = Document::<16, 128>::new();
+    if let Err(_) = to_value(&Wrapped::User(StrictUser { id: 7, active: true }), &mut doc) { return 140; }
+    let back: Result<Wrapped, Error> = from_value(&doc);
+    match back { Ok(Wrapped::User(u)) => if u.id != 7 || !u.active { return 141; }, _ => return 142 }
+    let mut map = ravel::Map::<u32, 2>::new();
+    let key = match ravel::Text::from_bytes(b"key", 3) { Ok(k) => k, _ => return 143 };
+    if let Err(_) = map.insert(key, 42) { return 144; }
+    if let Err(_) = to_value(&Wrapped::Map(map), &mut doc) { return 145; }
+    let back: Result<Wrapped, Error> = from_value(&doc);
+    match back {
+        Ok(Wrapped::Map(m)) => {
+            if m.len() != 1 { return 146; }
+            match m.get(&key) { Ok(v) => if *v != 42 { return 147; }, _ => return 148 }
+        }
+        _ => return 149,
+    }
+    if let Err(_) = to_value(&Wrapped::Unit(()), &mut doc) { return 150; }
+    let back: Result<Wrapped, Error> = from_value(&doc);
+    match back { Ok(Wrapped::Unit(())) => {}, _ => return 151 }
+    match to_value(&Wrapped::Bad(7), &mut doc) { Err(Error::TypeMismatch) => 0, _ => 152 }
 }

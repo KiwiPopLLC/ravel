@@ -3,6 +3,7 @@ use crate::{Error, Text, Document};
 use crate::number::decimal;
 
 pub trait Serialize {
+    fn serialize_tagged<S: Serializer>(&self, out: &mut S) -> Result<(), Error> { self.serialize_fields(out) }
     /// Emit entries into an already open map. Scalars cannot be flattened.
     fn serialize_fields<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
         Err(Error::TypeMismatch)
@@ -178,6 +179,7 @@ impl Serialize for Text {
 }
 
 impl Serialize for () {
+    fn serialize_tagged<S: Serializer>(&self, out: &mut S) -> Result<(), Error> { Ok(()) }
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> { s.serialize_unit() }
 }
 

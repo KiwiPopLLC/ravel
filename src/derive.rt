@@ -76,26 +76,23 @@ macro_rules! Deserialize {
 
 #[macro_export]
 macro_rules! record {
-    // Internally tagged named and unit variants share one object with the tag.
+    // Internally tagged variants share one object with the tag.
     (#[ravel(tag = $tag:literal)] $vis:vis enum $name:ident {
-        $($variant:ident $({ $($field:ident: $ty:ty),* $(,)? })?),+ $(,)?
+        $($variant:ident $(($payload:ty))? $({ $($field:ident: $ty:ty),* $(,)? })?),+ $(,)?
     }) => {
         #[derive(Drop)]
-        $vis enum $name { $($variant $({ $($field: $ty),* })?,)+ }
+        $vis enum $name { $($variant $(($payload))? $({ $($field: $ty),* })?,)+ }
         impl $crate::Serialize for $name {
             fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
+                if let Err(e) = out.serialize_struct() { return Err(e); }
+                if let Err(e) = self.serialize_fields(out) { return Err(e); }
+                out.end()
+            }
+            fn serialize_fields<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
                 let tag_key = $crate::record!(@bytes $tag);
                 $(
-                    if let $name::$variant $({ $($field,)* })? = self {
-                        $crate::record!(@tag_start out, tag_key, $variant);
-                        $($(
-                            let key = $crate::record!(@bytes core::stringify!($field));
-                            $crate::record!(@distinct tag_key, key);
-                            if let Err(e) = out.serialize_str(&key.0, key.1) { return Err(e); }
-                            if let Err(e) = out.serialize_element($field) { return Err(e); }
-                        )*)?
-                        return out.end();
-                    }
+                    $crate::record!(@inside_write self, out, tag_key, $name, $variant
+                        $(($payload))? $({ $($field: $ty),* })?);
                 )+
                 Err($crate::Error::UnknownVariant)
             }
@@ -114,27 +111,55 @@ macro_rules! record {
                 };
                 $(
                     if $crate::record!(@matches name, $variant) {
-                        $($(
-                            let key = $crate::record!(@bytes core::stringify!($field));
-                            $crate::record!(@distinct tag_key, key);
-                        )*)?
-                        if let $crate::Kind::Array = input.kind() {
-                            let mut index = 1usize;
-                            let value = $name::$variant $({ $($field: {
-                                let item = match input.element::<$ty>(index) { Ok(v) => v, Err(e) => return Err(e) };
-                                index += 1;
-                                item
-                            },)* })?;
-                            if index != input.len() { return Err($crate::Error::Index); }
-                            return Ok(value);
-                        }
-                        return Ok($name::$variant $({ $($field: $crate::record!(@read input, $field: $ty;),)* })?);
+                        $crate::record!(@inside_read input, tag_key, $name, $variant
+                            $(($payload))? $({ $($field: $ty),* })?);
                     }
                 )+
                 Err($crate::Error::UnknownVariant)
             }
         }
     };
+    (@inside_write $v:ident, $out:ident, $key:ident, $name:ident, $variant:ident ($ty:ty)) => {
+        if let $name::$variant(value) = $v {
+            $crate::record!(@tag_fields $out, $key, $variant);
+            if let Err(e) = <$ty as $crate::Serialize>::serialize_tagged(value, $out) { return Err(e); }
+            return Ok(());
+        }
+    };
+    (@inside_read $input:ident, $key:ident, $name:ident, $variant:ident ($ty:ty)) => {{
+        return match $crate::tagged::decode($input, &$key.0, $key.1) {
+            Ok(v) => Ok($name::$variant(v)), Err(e) => Err(e),
+        };
+    }};
+    (@inside_write $v:ident, $out:ident, $tag_key:ident, $name:ident, $variant:ident $({ $($field:ident: $ty:ty),* })?) => {
+        if let $name::$variant $({ $($field,)* })? = $v {
+            $crate::record!(@tag_fields $out, $tag_key, $variant);
+            $($(
+                let key = $crate::record!(@bytes core::stringify!($field));
+                $crate::record!(@distinct $tag_key, key);
+                if let Err(e) = $out.serialize_str(&key.0, key.1) { return Err(e); }
+                if let Err(e) = $out.serialize_element($field) { return Err(e); }
+            )*)?
+            return Ok(());
+        }
+    };
+    (@inside_read $input:ident, $tag_key:ident, $name:ident, $variant:ident $({ $($field:ident: $ty:ty),* })?) => {{
+        $($(
+            let key = $crate::record!(@bytes core::stringify!($field));
+            $crate::record!(@distinct $tag_key, key);
+        )*)?
+        if let $crate::Kind::Array = $input.kind() {
+            let mut index = 1usize;
+            let value = $name::$variant $({ $($field: {
+                let item = match $input.element::<$ty>(index) { Ok(v) => v, Err(e) => return Err(e) };
+                index += 1;
+                item
+            },)* })?;
+            if index != $input.len() { return Err($crate::Error::Index); }
+            return Ok(value);
+        }
+        return Ok($name::$variant $({ $($field: $crate::record!(@read $input, $field: $ty;),)* })?);
+    }};
     (@distinct $a:ident, $b:ident) => {{
         if $a.1 == $b.1 {
             let mut i = 0usize;
@@ -188,8 +213,11 @@ macro_rules! record {
         }
     };
     (@tag_start $out:ident, $key:ident, $variant:ident) => {{
-        let tag = $crate::record!(@bytes core::stringify!($variant));
         if let Err(e) = $out.serialize_struct() { return Err(e); }
+        $crate::record!(@tag_fields $out, $key, $variant);
+    }};
+    (@tag_fields $out:ident, $key:ident, $variant:ident) => {{
+        let tag = $crate::record!(@bytes core::stringify!($variant));
         if let Err(e) = $out.serialize_str(&$key.0, $key.1) { return Err(e); }
         if let Err(e) = $out.serialize_str(&tag.0, tag.1) { return Err(e); }
     }};

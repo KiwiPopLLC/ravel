@@ -267,12 +267,18 @@ ravel::record! {
 Adjacent tagging encodes a discriminator and a sibling payload. Unit
 variants omit the payload. An explicit null also decodes as a unit.
 Two-element inputs can supply the tag and payload positionally.
-For internal tagging use `#[ravel(tag = "type")]` with unit or named
-variants. The tag shares the object with the named fields. Internal
-newtypes and tuples, numeric tags and per-variant options are unsupported.
+For internal tagging use `#[ravel(tag = "type")]` with unit,
+named or single-field variants. The latter may wrap a named record,
+map, internally tagged enum or unit. For example, `Open(User)` emits the
+tag alongside the fields of `User`. The decoder hides the outer tag from
+the payload, even for strict records and nested maps. Use distinct names
+for each tag and payload key. Positional records can also follow a leading
+discriminator in an array. Scalars cannot contribute object entries.
+Internal tuple variants, numeric tags and per-variant options remain
+unsupported.
 
-Object field order is immaterial. Duplicate tags and conflicting schema
-keys return errors at runtime. Missing newtype content uses the wrapped
+Object field order is immaterial. Duplicate input tags and direct named-variant
+conflicts return errors at runtime. Missing newtype content uses the wrapped
 type's missing-field policy. See [shape tests](tests/shapes.rt).
 
 ### Record containers
