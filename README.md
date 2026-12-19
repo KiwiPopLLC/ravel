@@ -153,3 +153,12 @@ local fixtures only.
 `Serializer::serialize_entry` dispatches through `serialize_key` followed by `serialize_value`. Formats can specialize key encoding independently of value encoding.
 
 Both `core::Option<T>` and `ravel::Optional<T>` map missing fields and null values to `None` in derived records. Explicit defaults take precedence on missing fields. Present values of the wrong type remain errors. Custom types may override `Deserialize::missing_field`.
+
+### Editing sequences
+
+`Sequence<T, N>` supports `get_mut`, `insert`, `remove`, `swap_remove`,
+`pop`, `truncate`, `clear`, `capacity` and `is_empty` for copyable elements.
+Insertion accepts indices through the current length. Removal requires an
+existing index. An invalid index or a full destination leaves the sequence
+unchanged. Use `remove` to preserve order or `swap_remove` to fill the
+vacated slot with the final element in constant time.

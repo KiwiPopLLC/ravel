@@ -94,6 +94,8 @@ pub fn test() -> u8 {
 }
 
 fn collections() -> u8 {
+    let rc = mutations();
+    if rc != 0 { return rc; }
     let mut doc = Document::<16, 64>::new();
     let key = match Text::from_bytes(b"items", 5) { Ok(k) => k, Err(_) => return 91 };
     let mut data = ravel::Map::<[u8; 3], 2>::new();
@@ -112,4 +114,20 @@ fn collections() -> u8 {
     let bytes = match back.get(&key) { Ok(v) => v, Err(_) => return 100 };
     if bytes[0] != 1 || bytes[1] != 2 || bytes[2] != 255 { return 101; }
     0
+}
+
+fn mutations() -> u8 {
+    let mut seq = ravel::Sequence::<i32, 3>::new();
+    if let Ok(_) = seq.remove(0) { return 210; }
+    if let Err(_) = seq.push(1) { return 211; }
+    if let Err(_) = seq.push(3) { return 212; }
+    if let Err(_) = seq.insert(1, 2) { return 213; }
+    match seq.insert(0, 4) { Err(Error::Capacity) => {}, _ => return 214 }
+    match seq.get_mut(1) { Ok(x) => *x = 9, _ => return 215 }
+    match seq.remove(0) { Ok(1) => {}, _ => return 216 }
+    match seq.swap_remove(0) { Ok(9) => {}, _ => return 217 }
+    match seq.pop() { Optional::Some(3) => {}, _ => return 218 }
+    if !seq.is_empty() { return 219; }
+    let mut zero = ravel::Sequence::<i32, 0>::new();
+    match zero.insert(0, 1) { Err(Error::Capacity) => 0, _ => 220 }
 }
