@@ -46,7 +46,8 @@ array-only sequence access and treat only null as absent.
   copyable elements.
 * [Borrowed decoding](tests/borrowed.rt) uses a separate
   `BorrowDeserialize` trait tied to the document lifetime. Its derive
-  supports plain named structs. It does not implement the full attribute
+  supports plain named structs. `borrowed_record!` adds renaming, aliases,
+  strict field checks, skips and defaults. It does not implement the full attribute
   grammar or Serde's generic deserializer lifetime model. Four compiler
   checks rejected returning a local borrow, clearing, taking and reparsing
   a document while a typed view remained live.

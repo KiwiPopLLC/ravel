@@ -1142,6 +1142,92 @@ macro_rules! record {
         }
     }};
 
+    // Use the same key normalization, duplicate detection and serializer
+    // as owned records. Delay path conversion until the lookup is done.
+    (@borrow $input:ident, $index:ident, $field:ident: $ty:ty; skip = $init:expr) => { $init };
+    (@borrow $input:ident, $index:ident, $field:ident: $ty:ty; skip_deserializing = $init:expr $(, $($rest:tt)*)?) => { $init };
+    (@borrow $input:ident, $index:ident, $field:ident: $ty:ty; skip_serializing $(, $($rest:tt)*)?) => {
+        $crate::record!(@borrow $input, $index, $field: $ty; $($($rest)*)?)
+    };
+    (@borrow $input:ident, $index:ident, $field:ident: $ty:ty; skip_serializing_if = $pred:ident $(, $($rest:tt)*)?) => {
+        $crate::record!(@borrow $input, $index, $field: $ty; $($($rest)*)?)
+    };
+    (@borrow $input:ident, $index:ident, $field:ident: $ty:ty; rename = $name:tt $(, alias = $alias:literal)* $(, default = $init:expr)?) => {
+        $crate::record!(@borrow_lookup $input, $index, $ty, $name, [$($alias),*] $(, $init)?)
+    };
+    (@borrow $input:ident, $index:ident, $field:ident: $ty:ty; alias = $first:literal $(, alias = $alias:literal)* $(, default = $init:expr)?) => {
+        $crate::record!(@borrow_lookup $input, $index, $ty, core::stringify!($field), [$first $(, $alias)*] $(, $init)?)
+    };
+    (@borrow $input:ident, $index:ident, $field:ident: $ty:ty; $(default = $init:expr)?) => {
+        $crate::record!(@borrow_lookup $input, $index, $ty, core::stringify!($field), [] $(, $init)?)
+    };
+    (@borrow_lookup $input:ident, $index:ident, $ty:ty, $name:expr, $aliases:tt $(, $init:expr)?) => {{
+        fn lookup<'a, const E: usize, const B: usize>(object: &$crate::ValueRef<'a, E, B>)
+            -> Result<$crate::ValueRef<'a, E, B>, $crate::Error> {
+            $crate::record!(@find object, $name, $aliases)
+        }
+        let found = if $input.is_array() {
+            if $index < $input.len() {
+                $index += 1;
+                $input.get_index($index - 1)
+            } else { Err($crate::Error::Index) }
+        } else { lookup($input) };
+        match found {
+            Ok(item) => match item.deserialize_borrowed::<$ty>() {
+                Ok(v) => v, Err(e) => return Err(e),
+            },
+            Err($crate::Error::MissingKey) => $crate::record!(@borrow_missing $input, $ty $(, $init)?),
+            Err($crate::Error::Index) => $crate::record!(@borrow_short $input $(, $init)?),
+            Err(e) => return Err($input.path_error(e)),
+        }
+    }};
+    (@borrow_missing $input:ident, $ty:ty, $init:expr) => { $init };
+    (@borrow_missing $input:ident, $ty:ty) => {{
+        match <$ty as $crate::BorrowDeserialize<'de, Nodes, Bytes>>::missing($input) {
+            Ok(v) => v, Err(e) => return Err(e),
+        }
+    }};
+    (@borrow_short $input:ident, $init:expr) => { $init };
+    (@borrow_short $input:ident) => { return Err($input.path_error($crate::Error::Index)) };
+    (@borrow_check [] $input:ident $rule:tt $($fields:tt)*) => { () };
+    (@borrow_check [strict] $input:ident $rule:tt $(($field:ident: $ty:ty) [$($option:tt)*])*) => {{
+        fn claims(candidate: &$crate::Text) -> Result<bool, $crate::Error> {
+            $($crate::record!(@apply $rule [@claim candidate, $field: $ty;] $field; $($option)*);)*
+            Ok(false)
+        }
+        if $input.is_object() {
+            let mut i = 0usize;
+            while i < $input.len() {
+                let (key, _) = match $crate::Deserializer::get_entry($input, i) {
+                    Ok(v) => v, Err(e) => return Err($input.path_error(e)),
+                };
+                let name = match key.as_str() { Ok(v) => v, Err(e) => return Err(key.path_error(e)) };
+                match claims(&name) {
+                    Ok(true) => {},
+                    Ok(false) => return Err(key.path_error($crate::Error::UnknownField(name))),
+                    Err(e) => return Err(key.path_error(e)),
+                }
+                i += 1;
+            }
+        }
+    }};
+    (@borrow_derive $rule:tt $mode:tt $name:ident $(<$($param:ident),+>)? $(($field:ident: $ty:ty) [$($option:tt)*])*) => {
+        impl<'de, const Nodes: usize, const Bytes: usize
+            $(, $($param: $crate::BorrowDeserialize<'de, Nodes, Bytes> + Drop),+)?>
+            $crate::BorrowDeserialize<'de, Nodes, Bytes> for $name $(<$($param),+>)? {
+            fn borrow_deserialize(input: &$crate::ValueRef<'de, Nodes, Bytes>) -> Result<Self, $crate::PathError> {
+                if !input.is_array() && !input.is_object() { return Err(input.path_error($crate::Error::TypeMismatch)); }
+                $crate::record!(@borrow_check $mode input $rule $(($field: $ty) [$($option)*])*);
+                let mut index = 0usize;
+                let record = $name {
+                    $($field: $crate::record!(@apply $rule [@borrow input, index, $field: $ty;] $field; $($option)*),)*
+                };
+                if input.is_array() && index != input.len() { return Err(input.path_error($crate::Error::Index)); }
+                Ok(record)
+            }
+        }
+    };
+
     // Resolve names inside the expansion. Using only manual trait impls
     // does not pull string or slice operations into a reduced core.
     (@bytes $name:expr) => {{
@@ -1162,25 +1248,34 @@ macro_rules! record {
 #[macro_export]
 macro_rules! BorrowDeserialize {
     derive() ($vis:vis struct $name:ident $(<$($param:ident),+>)? { $($fv:vis $field:ident: $ty:ty),* $(,)? }) => {
-        impl<'de, const Nodes: usize, const Bytes: usize
-            $(, $($param: $crate::BorrowDeserialize<'de, Nodes, Bytes> + Drop),+)?>
-            $crate::BorrowDeserialize<'de, Nodes, Bytes> for $name $(<$($param),+>)? {
-            fn borrow_deserialize(input: &$crate::ValueRef<'de, Nodes, Bytes>) -> Result<Self, $crate::PathError> {
-                if input.is_array() {
-                    let mut index = 0usize;
-                    let record = $name {
-                        $($field: match input.borrowed_element::<$ty>(index) {
-                            Ok(v) => { index += 1; v }, Err(e) => return Err(e),
-                        },)*
-                    };
-                    if index != input.len() { return Err(input.path_error($crate::Error::Index)); }
-                    return Ok(record);
-                }
-                if !input.is_object() { return Err(input.path_error($crate::Error::TypeMismatch)); }
-                Ok($name { $($field: match input.borrowed_field::<$ty>(core::stringify!($field)) {
-                    Ok(v) => v, Err(e) => return Err(e),
-                },)* })
-            }
-        }
+        $crate::record!(@borrow_derive [] [] $name $(<$($param),+>)? $(($field: $ty) [])*);
+    };
+}
+
+/// Named records with document-backed fields and the record! field options.
+#[macro_export]
+macro_rules! borrowed_record {
+    (#[ravel(rename_all = $rule:tt)] $($item:tt)+) => {
+        $crate::borrowed_record!(@named [$rule] [] $($item)+);
+    };
+    (#[ravel(deny_unknown_fields)] $($item:tt)+) => {
+        $crate::borrowed_record!(@named [] [strict] $($item)+);
+    };
+    (#[ravel(rename_all = $rule:tt, deny_unknown_fields)] $($item:tt)+) => {
+        $crate::borrowed_record!(@named [$rule] [strict] $($item)+);
+    };
+    (#[ravel(deny_unknown_fields, rename_all = $rule:tt)] $($item:tt)+) => {
+        $crate::borrowed_record!(@named [$rule] [strict] $($item)+);
+    };
+    ($vis:vis struct $($item:tt)+) => {
+        $crate::borrowed_record!(@named [] [] $vis struct $($item)+);
+    };
+    (@named $rule:tt $mode:tt $vis:vis struct $name:ident $(<$($param:ident),+>)? {
+        $($(#[ravel($($option:tt)*)])? $fv:vis $field:ident: $ty:ty),* $(,)?
+    }) => {
+        #[derive(Drop)]
+        $vis struct $name $(<$($param),+>)? { $($fv $field: $ty,)* }
+        $crate::record!(@serialize $rule $name $(<$($param),+>)? $(($field) [$($($option)*)?])*);
+        $crate::record!(@borrow_derive $rule $mode $name $(<$($param),+>)? $(($field: $ty) [$($($option)*)?])*);
     };
 }

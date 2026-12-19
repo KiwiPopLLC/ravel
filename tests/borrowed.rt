@@ -3,6 +3,19 @@ use ravel::{BorrowDeserialize, BorrowedStr, Document, Error, Optional, Serialize
 #[derive(BorrowDeserialize, Serialize, Drop)]
 struct Item<S> { title: S, note: Optional<S>, count: u8 }
 
+ravel::borrowed_record! {
+    pub struct Article<T> {
+        #[ravel(rename = "headline", alias = "title")]
+        pub label: T,
+        #[ravel(skip_serializing)]
+        count: u8,
+        #[ravel(skip_deserializing = 5u8)]
+        version: u8,
+        #[ravel(default = 1u8)]
+        rank: u8,
+    }
+}
+
 pub fn run() -> u8 {
     let mut doc = Document::<16, 256>::new();
     let data = [97u8; 200];
@@ -27,5 +40,17 @@ pub fn run() -> u8 {
     match root.borrowed_field::<BorrowedStr<'_, 256>>("title") {
         Ok(v) => if !v.equals(&data, 200) { return 215; }, _ => return 216,
     }
+    let article: Article<BorrowedStr<'_, 256>> = match from_value_borrowed(&doc) {
+        Ok(v) => v, Err(_) => return 217,
+    };
+    if article.count != 3 || article.version != 5 || article.rank != 1 { return 218; }
+    if let Err(_) = ravel::to_value(&article, &mut copy) { return 219; }
+    let root = match copy.root() { Ok(v) => v, _ => return 220 };
+    if root.len() != 3 { return 221; }
+    match root.borrowed_field::<BorrowedStr<'_, 256>>("headline") {
+        Ok(v) => if !v.equals(&data, 200) { return 222; }, _ => return 223,
+    }
+    match root.borrowed_field::<u8>("version") { Ok(5) => {}, _ => return 224 }
+    if let Ok(_) = root.get(b"count", 5) { return 225; }
     0
 }

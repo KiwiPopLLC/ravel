@@ -154,6 +154,29 @@ of the document's byte capacity. Keep the document unchanged until the
 last use of each borrow.
 
 The derive accepts plain named structs as objects or positional arrays.
+For wire names and defaults, use `borrowed_record!` to generate both
+`Serialize` and `BorrowDeserialize`.
+
+```rust
+ravel::borrowed_record! {
+    #[ravel(rename_all = "camelCase", deny_unknown_fields)]
+    struct Profile<S> {
+        #[ravel(alias = "name")]
+        display_name: S,
+        #[ravel(default = 7u8)]
+        visit_count: u8,
+    }
+}
+```
+
+Both `name` and `displayName` are accepted, but supplying both is an
+error. Serialization writes `displayName`. An explicit `rename` overrides
+the container rule. The macro also accepts `skip`, `skip_serializing`,
+`skip_serializing_if` and `skip_deserializing` with the same syntax as
+`record!`. Skipping input consumes no array position. Missing trailing
+positions require explicit defaults even for optional types. Borrowed
+records do not support flattening.
+
 Missing optional object fields and nulls decode to `Optional::None`.
 Use tuples, `Sequence`, `Map`, a nested borrowed struct, or `ValueRef` as a
 field type. Collections still require Copy items and maps own their Text
