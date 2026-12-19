@@ -117,8 +117,7 @@ impl<T: Serialize + core::Copy, const N: usize> Serialize for Map<T, N> {
         let mut i = 0usize;
         while i < self.len() {
             let pair = match self.entries.get(i) { Ok(v) => v, Err(e) => return Err(e) };
-            if let Err(e) = pair.0.serialize(s) { return Err(e); }
-            if let Err(e) = pair.1.serialize(s) { return Err(e); }
+            if let Err(e) = s.serialize_entry(&pair.0, &pair.1) { return Err(e); }
             i += 1;
         }
         s.end()

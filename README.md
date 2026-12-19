@@ -149,3 +149,5 @@ local fixtures only.
 `DeserializeSeed` carries state into `SeqAccess::next_element_seed`, `MapAccess::next_key_seed` and `next_value_seed`. Failed conversions leave the cursor on the same item. Primitive arrays of booleans, integers and floats require exactly the destination length.
 
 `Document::sort_all_objects()` stably sorts each object's keys in UTF-8 byte order. It uses constant extra storage and quadratic time for wide objects. It preserves array order, repeated keys and number spellings. An incomplete document returns `Error::Unbalanced`.
+
+`Serializer::serialize_entry` dispatches through `serialize_key` followed by `serialize_value`. Formats can specialize key encoding independently of value encoding.

@@ -100,6 +100,13 @@ pub trait Serializer {
         self.serialize_number(&buf, n)
     }
 
+    fn serialize_key<K: Serialize>(&mut self, key: &K) -> Result<(), Error> { key.serialize(self) }
+    fn serialize_value<V: Serialize>(&mut self, value: &V) -> Result<(), Error> { value.serialize(self) }
+    fn serialize_entry<K: Serialize, V: Serialize>(&mut self, key: &K, value: &V) -> Result<(), Error> {
+        if let Err(e) = self.serialize_key(key) { return Err(e); }
+        self.serialize_value(value)
+    }
+
     fn serialize_field<const N: usize, T: Serialize>(&mut self, key: &[u8; N], value: &T) -> Result<(), Error> {
         if let Err(e) = self.serialize_str(key, N) { return Err(e); }
         value.serialize(self)
