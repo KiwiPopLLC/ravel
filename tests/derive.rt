@@ -8,6 +8,7 @@ pub struct App {
 
 
 pub fn test() -> u8 {
+    let rc = hooks(); if rc != 0 { return rc; }
     let other = catch_all(); if other != 0 { return other; }
     let mixed = partial(); if mixed != 0 { return mixed; }
     let code = variant_skips(); if code != 0 { return code; }
@@ -466,4 +467,37 @@ fn catch_all() -> u8 {
     if let Err(_) = to_value(&Updated::Known(false), &mut doc) { return 5; }
     let malformed: Result<Original, ravel::Error> = from_value(&doc);
     match malformed { Err(ravel::Error::TypeMismatch) => 0, _ => 6 }
+}
+
+// No Serialize or Deserialize implementation on the domain type.
+#[derive(Drop)]
+struct Flag(bool);
+
+fn write_flag<S: ravel::Serializer>(v: &Flag, out: &mut S) -> Result<(), ravel::Error> {
+    out.serialize_u8(if v.0 { 1 } else { 0 })
+}
+
+fn read_flag<D: ravel::Deserializer>(input: &D) -> Result<Flag, ravel::Error> {
+    match input.deserialize_value::<u8>() {
+        Ok(0) => Ok(Flag(false)), Ok(1) => Ok(Flag(true)),
+        Ok(_) => Err(ravel::Error::TypeMismatch), Err(e) => Err(e),
+    }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "camelCase", deny_unknown_fields)]
+    struct Switch {
+        #[ravel(serialize_with = write_flag, deserialize_with = read_flag, alias = "old", default = Flag(false))]
+        is_on: Flag,
+    }
+}
+
+fn hooks() -> u8 {
+    let mut doc = Document::<8, 32>::new();
+    if let Err(_) = to_value(&Switch { is_on: Flag(true) }, &mut doc) { return 1; }
+    let back: Switch = match from_value(&doc) { Ok(v) => v, _ => return 2 };
+    if !back.is_on.0 { return 3; }
+    if let Err(_) = to_value(&(2u8, 0u8), &mut doc) { return 4; }
+    let bad: Result<Switch, ravel::Error> = from_value(&doc);
+    match bad { Err(ravel::Error::TypeMismatch) => 0, _ => 5 }
 }

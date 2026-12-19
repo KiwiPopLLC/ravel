@@ -41,6 +41,11 @@ pub trait Deserializer: Drop {
     /// Decode a child through this hook to preserve its location in tracked reads.
     fn deserialize_value<T: Deserialize>(&self) -> Result<T, Error> { T::deserialize(self) }
 
+    /// Track a field decoder even when its domain type has no Deserialize impl.
+    fn deserialize_with<T>(&self, decode: fn(&Self) -> Result<T, Error>) -> Result<T, Error> {
+        decode(self)
+    }
+
     fn is_human_readable(&self) -> bool { true }
     fn kind(&self) -> Kind;
     fn len(&self) -> usize;

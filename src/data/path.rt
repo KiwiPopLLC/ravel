@@ -94,9 +94,12 @@ struct Tracked<'a, const E: usize, const B: usize> {
 
 impl<'a, const E: usize, const B: usize> Deserializer for Tracked<'a, E, B> {
     fn deserialize_value<T: Deserialize>(&self) -> Result<T, Error> {
+        self.deserialize_with::<T>(T::deserialize::<Self>)
+    }
+    fn deserialize_with<T>(&self, decode: fn(&Self) -> Result<T, Error>) -> Result<T, Error> {
         let previous = self.cursor.read();
         self.cursor.write(E);
-        match T::deserialize(self) {
+        match decode(self) {
             Ok(v) => { self.cursor.write(previous); Ok(v) }
             Err(e) => {
                 if self.cursor.read() == E { self.cursor.write(self.value.index); }

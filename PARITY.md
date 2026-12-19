@@ -46,7 +46,19 @@ key deduplication preserves the last value and rejects incomplete input.
 The JSON adapter compared native strings and repeated keys with
 serde_json across 2,048 literal expressions and 32 nested objects.
 
+[Custom field hooks](tests/derive.rt) follow Serde's
+[annotation tests](https://github.com/serde-rs/serde/blob/0233d417233589e5429d6235cacdb93d738d543a/test_suite/tests/test_annotations.rs#L1080).
+Across 1,593 JSON inputs the ports matched Rust's decode rejection,
+encode rejection or exact output bytes. Cases included positional
+records, aliases, unknown and duplicate fields, missing values, nulls
+and integer boundaries. The comparison used a required one-based index,
+a decode-only field and an encode-only field.
+
 ## Remaining differences
+
+* Field hooks take function identifiers on owned named records. Tuple
+  and enum fields, module paths and Serde's combined `with` attribute
+  are unsupported for these hooks.
 
 * Native strings serialize directly into documents. The default
   `serialize_text` adapter for custom serializers holds 256 bytes.

@@ -361,6 +361,29 @@ function identifier and put the directional option before rename, aliases
 and defaults. The predicate only runs during serialization. See
 [the directional record tests](tests/derive.rt).
 
+### Custom field codecs
+
+Use `record!` on an owned named struct to change a field's wire format.
+For example, [the switch test](tests/derive.rt) stores a Boolean as
+the integer 0 or 1. Its `Flag` type needs neither serialization trait.
+
+```rust
+#[ravel(serialize_with = write_flag, deserialize_with = read_flag, alias = "old", default = Flag(false))]
+is_on: Flag,
+```
+
+The encoder takes `&Flag` and `&mut S` for `S: ravel::Serializer` and
+returns `Result<(), ravel::Error>`. Write exactly one value. The decoder
+takes `&D` for `D: ravel::Deserializer` and returns
+`Result<Flag, ravel::Error>`. Use `input.deserialize_value::<u8>()`
+to read the wire value before validating it.
+
+Either hook can stand alone. Give function identifiers in the order
+shown, followed by optional rename, aliases and default. A missing field
+with a custom decoder requires an explicit default to be accepted, even
+for an optional type. Defaults bypass the decoder. A present null goes
+through the decoder. The same rules apply to positional input.
+
 ### Untagged enums
 
 Use the container option inside `record!` to try alternatives in declaration
