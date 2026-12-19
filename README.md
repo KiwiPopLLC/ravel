@@ -4,7 +4,7 @@ A format-independent serialization library for [Rattle](https://github.com/anthr
 
 ## Derive both directions
 
-Import the traits and derive macros together. The [compiled examples](tests/derive.rt) cover named structs, including simple generic parameters, and enums. The [shape tests](tests/shapes.rt) show how to mix unit, newtype and named variants.
+Import the traits and derive macros together. The [compiled examples](tests/derive.rt) cover named structs, including simple generic parameters, and enums. The [shape tests](tests/shapes.rt) show how to mix unit, newtype, tuple and named variants.
 
 ```rattle
 use ravel::{Serialize, Deserialize};
@@ -16,7 +16,7 @@ enum State { Active, Paused }
 struct Item { id: u64, state: State }
 ```
 
-Field order determines write order. On read, fields are selected by name, unknown fields are ignored, and a required missing field or ambiguous name is an error. Unit variants use their names as strings. A single-payload variant such as `Count(3)` maps to a one-entry object like `{"Count":3}`. A named variant such as `Opened { id: Id(42), active: true }` maps to `{"Opened":{"id":42,"active":true}}`. A single-field tuple struct such as `struct Id(u32);` uses the inner value's representation. Unrecognized tags return `Error::UnknownVariant`. Encoded names may use up to 128 UTF-8 bytes.
+Field order determines write order. On read, fields are selected by name, unknown fields are ignored, and a required missing field or ambiguous name is an error. Unit variants use their names as strings. A single-payload variant such as `Count(3)` maps to a one-entry object like `{"Count":3}`. A named variant such as `Opened { id: Id(42), active: true }` maps to `{"Opened":{"id":42,"active":true}}`. A single-field tuple struct such as `struct Id(u32);` uses the inner value's representation. Tuple structs with 2 through 16 fields use arrays. Tuple variants put that array under the variant name, for example `{"Pair":[7,true]}`. The decoder also accepts unit tags with null payloads and named variants with positional arrays in field order. Positional inputs require the exact field count. Unrecognized tags return `Error::UnknownVariant`. Encoded names may use up to 128 UTF-8 bytes.
 
 Use `record!` to define a struct with custom field mappings. The enclosing macro consumes these field attributes.
 

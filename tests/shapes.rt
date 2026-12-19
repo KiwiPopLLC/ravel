@@ -4,8 +4,13 @@ use ravel::{Decimal, Serialize, Deserialize, Document, Error, to_value, from_val
 struct Id(pub u32);
 
 #[derive(Serialize, Deserialize, Drop)]
+struct Point(pub i32, i32);
+
+#[derive(Serialize, Deserialize, Drop)]
 enum Event {
     Closed,
+    Pair(Id, bool),
+    Triple(i32, u8, bool),
     Moved(Id),
     Opened { id: Id, active: bool },
 }
@@ -19,6 +24,16 @@ pub fn run() -> u8 {
     match short { Err(Error::Index) => {}, _ => return 213 }
     let unsigned: Result<[u16; 3], Error> = from_value(&doc);
     match unsigned { Err(Error::Number) => {}, _ => return 214 }
+    if let Err(_) = to_value(&Point(-2, 6), &mut doc) { return 217; }
+    let coords: Result<Point, Error> = from_value(&doc);
+    match coords { Ok(Point(-2, 6)) => {}, _ => return 218 }
+    let tagged = (Event::Pair(Id(7), true), Event::Triple(-1, 2, false));
+    if let Err(_) = to_value(&tagged, &mut doc) { return 215; }
+    let decoded: Result<(Event, Event), Error> = from_value(&doc);
+    match decoded {
+        Ok((Event::Pair(Id(7), true), Event::Triple(-1, 2, false))) => {},
+        _ => return 216,
+    }
     let tuple = (Event::Closed, Event::Moved(Id(23)), Event::Opened { id: Id(42), active: true });
     if let Err(_) = to_value(&tuple, &mut doc) { return 175; }
     let decoded: Result<(Event, Event, Event), Error> = from_value(&doc);
