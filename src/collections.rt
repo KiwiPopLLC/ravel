@@ -212,3 +212,55 @@ impl<T: core::Copy, const N: usize> Sequence<T, N> {
         Ok(value)
     }
 }
+
+/// Fixed storage for serde_bytes-style binary data, independent of UTF-8.
+#[derive(Copy, Drop)]
+pub struct ByteBuf<const N: usize> { bytes: [u8; N], len: usize }
+
+impl<const N: usize> ByteBuf<N> {
+    pub fn new() -> Self { ByteBuf { bytes: [0u8; N], len: 0 } }
+    pub fn from_bytes(bytes: &[u8; N], len: usize) -> Result<Self, Error> {
+        if len > N { return Err(Error::Capacity); }
+        Ok(ByteBuf { bytes: *bytes, len })
+    }
+    pub fn len(&self) -> usize { self.len }
+    pub fn is_empty(&self) -> bool { self.len == 0 }
+    pub fn as_bytes(&self) -> &[u8; N] { &self.bytes }
+}
+
+impl<const N: usize> Serialize for ByteBuf<N> {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        s.serialize_bytes(&self.bytes, self.len)
+    }
+}
+
+#[derive(Drop)]
+struct ByteVisitor<const N: usize> {}
+impl<const N: usize> crate::Visitor<ByteBuf<N>> for ByteVisitor<N> {
+    fn visit_bytes<D: Deserializer>(&mut self, input: &D) -> Result<ByteBuf<N>, Error> {
+        let mut out = ByteBuf::<N>::new();
+        out.len = match input.copy_to(&mut out.bytes) { Ok(n) => n, Err(e) => return Err(e) };
+        if out.len > N { return Err(Error::Capacity); }
+        Ok(out)
+    }
+    fn visit_seq<D: Deserializer>(&mut self, seq: &mut crate::SeqAccess<'_, D>) -> Result<ByteBuf<N>, Error> {
+        let mut out = ByteBuf::<N>::new();
+        while seq.size_hint() != 0 {
+            if out.len == N { return Err(Error::Capacity); }
+            match seq.next_element::<u8>() {
+                Ok(Optional::Some(v)) => out.bytes[out.len] = v,
+                Ok(Optional::None) => break,
+                Err(e) => return Err(e),
+            }
+            out.len += 1;
+        }
+        Ok(out)
+    }
+}
+
+impl<const N: usize> Deserialize for ByteBuf<N> {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        let mut visitor = ByteVisitor::<N> {};
+        input.deserialize_byte_buf(&mut visitor)
+    }
+}

@@ -68,6 +68,18 @@ pub trait Deserializer: Drop {
         }
     }
 
+    fn deserialize_bytes<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match self.kind() {
+            Kind::String => visitor.visit_borrowed_bytes(self),
+            Kind::Array => self.deserialize_seq(visitor),
+            _ => Err(Error::TypeMismatch),
+        }
+    }
+
+    fn deserialize_byte_buf<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        self.deserialize_bytes(visitor)
+    }
+
     fn deserialize_any<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
         crate::visit::dispatch(self, visitor)
     }

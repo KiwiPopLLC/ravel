@@ -51,6 +51,7 @@ impl Visitor<i32> for Total {
 }
 
 pub fn test() -> u8 {
+    let bytes = binary(); if bytes != 0 { return bytes; }
     let code = tagged();
     if code != 0 { return code; }
     let typed = callbacks();
@@ -233,4 +234,18 @@ fn tagged() -> u8 {
     match evaluate(&Tag::Count, false) { Err(Error::TypeMismatch) => {}, _ => return 207 }
     match evaluate(&false, true) { Err(Error::TypeMismatch) => {}, _ => return 208 }
     0
+}
+
+fn binary() -> u8 {
+    let data = match ravel::ByteBuf::from_bytes(&[255u8, 0, 7, 99], 3) { Ok(v) => v, _ => return 151 };
+    let mut doc = Document::<8, 32>::new();
+    if let Err(_) = to_value(&data, &mut doc) { return 152; }
+    let root = match doc.root() { Ok(v) => v, _ => return 153 };
+    let got = match ravel::ByteBuf::<3>::deserialize(&root) { Ok(v) => v, _ => return 154 };
+    if got.len() != 3 || got.as_bytes()[0] != 255 || got.as_bytes()[2] != 7 { return 155; }
+    match ravel::ByteBuf::<2>::deserialize(&root) { Err(Error::Capacity) => {}, _ => return 156 }
+    match ravel::ByteBuf::from_bytes(b"x", 2) { Err(Error::Capacity) => {}, _ => return 157 }
+    if let Err(_) = to_value(&[256u16], &mut doc) { return 158; }
+    let invalid = match doc.root() { Ok(v) => v, _ => return 159 };
+    match ravel::ByteBuf::<1>::deserialize(&invalid) { Err(Error::Number) => 0, _ => 160 }
 }

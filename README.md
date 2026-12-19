@@ -333,3 +333,13 @@ capital begins a word. Variant fields retain their original names.
 The conversion handles ASCII letters and returns `Error::Capacity` if
 separator insertion exceeds 128 bytes. Per-variant overrides and
 `rename_all_fields` are not implemented.
+
+### Binary values
+
+`ByteBuf<N>` uses `Serializer::serialize_bytes` and
+`Deserializer::deserialize_byte_buf`. It accepts an array of integers
+from 0 through 255 or the bytes of a decoded string. Its length can be
+less than capacity. Read only the first `len()` bytes of `as_bytes()`.
+The byte visitor hooks receive a borrowed input view and use `copy_to`
+for caller-owned storage. This differs from Serde's owned Vec handoff.
+A value longer than N returns `Error::Capacity`.

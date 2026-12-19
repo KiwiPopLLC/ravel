@@ -199,7 +199,7 @@ mod integers;
 mod visit;
 pub use visit::{EnumAccess, VariantAccess, Visitor, SeqAccess, MapAccess};
 mod collections;
-pub use collections::{Sequence, Map};
+pub use collections::{Sequence, Map, ByteBuf};
 mod derive;
 
 mod tuples;

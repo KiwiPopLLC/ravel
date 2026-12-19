@@ -6,6 +6,9 @@ pub trait Visitor<T> {
     fn visit_unit(&mut self) -> Result<T, Error> { Err(Error::TypeMismatch) }
     fn visit_bool(&mut self, value: bool) -> Result<T, Error> { Err(Error::TypeMismatch) }
     fn visit_str<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_bytes<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_borrowed_bytes<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { self.visit_bytes(input) }
+    fn visit_byte_buf<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { self.visit_bytes(input) }
     fn visit_none(&mut self) -> Result<T, Error> { Err(Error::TypeMismatch) }
     fn visit_some<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { Err(Error::TypeMismatch) }
     fn visit_newtype_struct<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> {
