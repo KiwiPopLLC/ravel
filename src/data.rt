@@ -1,3 +1,4 @@
+#![dialect(Rust)]
 //! A bounded document stores each value once, in preorder. Each opening
 //! token also points past its subtree, so skipping a subtree is constant time.
 use crate::{Error, Text, Serializer, Deserializer, number_end, utf8_error};
@@ -5,6 +6,8 @@ use crate::number::magnitude;
 
 #[derive(Copy)]
 pub enum Kind { Null, Bool, Number, String, Array, Object, End }
+impl Clone for Kind { fn clone(&self) -> Self { *self } }
+
 
 #[derive(Copy)]
 struct Node {
@@ -15,6 +18,8 @@ struct Node {
     len: usize,
     after: usize,
 }
+impl Clone for Node { fn clone(&self) -> Self { *self } }
+
 
 #[derive(Drop)]
 pub struct Document<const E: usize, const B: usize> {
@@ -152,11 +157,12 @@ impl<const E: usize, const B: usize> Serializer for Document<E, B> {
     }
 }
 
-#[derive(Copy, Drop)]
+#[derive(Copy)]
 pub struct ValueRef<'a, const E: usize, const B: usize> {
     doc: &'a Document<E, B>,
     index: usize,
 }
+impl<'a, const E: usize, const B: usize> Clone for ValueRef<'a, E, B> { fn clone(&self) -> Self { *self } }
 
 impl<'a, const E: usize, const B: usize> ValueRef<'a, E, B> {
     fn node(&self) -> Node { self.doc.nodes[self.index] }

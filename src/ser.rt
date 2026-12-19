@@ -6,12 +6,12 @@ pub use crate::display::{Display, Formatter};
 /// Minimal pull iterator for bootstrap cores without IntoIterator.
 pub trait Iterator {
     type Item;
-    fn next(&mut self) -> core::Option<Self::Item>;
+    fn next(&mut self) -> core::option::Option<Self::Item>;
 }
 
 impl<'a, I: Iterator> Iterator for &'a mut I {
     type Item = I::Item;
-    fn next(&mut self) -> core::Option<Self::Item> { I::next(*self) }
+    fn next(&mut self) -> core::option::Option<Self::Item> { I::next(*self) }
 }
 
 pub trait Serialize {
@@ -23,7 +23,7 @@ pub trait Serialize {
     fn serialize<S: Serializer>(&self, serializer: &mut S) -> Result<(), Error>;
 }
 
-pub trait Serializer {
+pub trait Serializer: Drop {
     fn serialize_unit(&mut self) -> Result<(), Error>;
     fn serialize_bool(&mut self, value: bool) -> Result<(), Error>;
     fn serialize_char(&mut self, value: char) -> Result<(), Error> {
@@ -55,7 +55,7 @@ pub trait Serializer {
     fn collect_seq<I: Iterator + Drop>(&mut self, mut iter: I) -> Result<(), Error>
         where I::Item: Serialize + Drop {
         if let Err(e) = self.serialize_seq() { return Err(e); }
-        while let core::Option::Some(item) = iter.next() {
+        while let core::option::Option::Some(item) = iter.next() {
             if let Err(e) = self.serialize_element(&item) { return Err(e); }
         }
         self.end()
@@ -65,7 +65,7 @@ pub trait Serializer {
         &mut self, mut iter: I,
     ) -> Result<(), Error> {
         if let Err(e) = self.serialize_map() { return Err(e); }
-        while let core::Option::Some((key, value)) = iter.next() {
+        while let core::option::Option::Some((key, value)) = iter.next() {
             if let Err(e) = self.serialize_entry(&key, &value) { return Err(e); }
         }
         self.end()
@@ -163,6 +163,16 @@ pub trait Serializer {
         self.serialize_value(value)
     }
 
+    fn serialize_unit_variant<const N: usize>(&mut self, variant: &[u8; N]) -> Result<(), Error> {
+        self.serialize_str(variant, N)
+    }
+
+    fn serialize_struct(&mut self) -> Result<(), Error> { self.serialize_map() }
+    fn serialize_tuple(&mut self) -> Result<(), Error> { self.serialize_seq() }
+}
+
+/// Generic helpers built on the base trait operations.
+pub trait SerializerExt: Serializer {
     fn serialize_field<const N: usize, T: Serialize>(&mut self, key: &[u8; N], value: &T) -> Result<(), Error> {
         if let Err(e) = self.serialize_str(key, N) { return Err(e); }
         value.serialize(self)
@@ -170,10 +180,6 @@ pub trait Serializer {
 
     fn serialize_element<T: Serialize>(&mut self, value: &T) -> Result<(), Error> {
         value.serialize(self)
-    }
-
-    fn serialize_unit_variant<const N: usize>(&mut self, variant: &[u8; N]) -> Result<(), Error> {
-        self.serialize_str(variant, N)
     }
 
     fn serialize_newtype_variant<const N: usize, T: Serialize>(
@@ -204,9 +210,9 @@ pub trait Serializer {
         self.end()
     }
 
-    fn serialize_struct(&mut self) -> Result<(), Error> { self.serialize_map() }
-    fn serialize_tuple(&mut self) -> Result<(), Error> { self.serialize_seq() }
 }
+
+impl<S: Serializer> SerializerExt for S {}
 
 pub fn to_value<T: Serialize, const E: usize, const B: usize>(
     value: &T, output: &mut Document<E, B>,
@@ -223,8 +229,11 @@ pub fn to_value<T: Serialize, const E: usize, const B: usize>(
     Ok(())
 }
 
-#[derive(Copy, Drop)]
+#[derive(Copy)]
+#[derive(Drop)]
 pub enum Optional<T> { None, Some(T) }
+impl<T: core::marker::Copy> Clone for Optional<T> { fn clone(&self) -> Self { *self } }
+
 impl<T: Serialize> Serialize for Optional<T> {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
         match self {
@@ -287,11 +296,11 @@ impl<T: Serialize, X: Serialize> Serialize for Result<T, X> {
     }
 }
 
-impl<T: Serialize> Serialize for core::Option<T> {
+impl<T: Serialize> Serialize for core::option::Option<T> {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
         match self {
-            core::Option::Some(it) => s.serialize_some(it),
-            core::Option::None => s.serialize_none(),
+            core::option::Option::Some(it) => s.serialize_some(it),
+            core::option::Option::None => s.serialize_none(),
         }
     }
 }

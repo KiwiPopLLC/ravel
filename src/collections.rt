@@ -1,23 +1,23 @@
 //! Variable-length typed collections with caller-selected upper bounds.
-use crate::{Optional, Text, Error, Serialize, Serializer, Deserialize, Deserializer, Kind};
+use crate::{SerializerExt, DeserializerExt, Optional, Text, Error, Serialize, Serializer, Deserialize, Deserializer, Kind};
 
-#[derive(Copy)]
+#[derive(Copy, Drop)]
 pub struct Sequence<T, const N: usize> {
     values: [Optional<T>; N],
     len: usize,
 }
 
-impl<T: core::Copy, const N: usize> Sequence<T, N> {
+impl<T: core::marker::Copy, const N: usize> Sequence<T, N> {
     pub fn new() -> Self { Sequence { values: [Optional::None; N], len: 0 } }
     pub fn len(&self) -> usize { self.len }
     pub fn push(&mut self, item: T) -> Result<(), Error> {
-        if self.len == N { return Err(Error::Capacity); }
+        if self.len >= N { return Err(Error::Capacity); }
         self.values[self.len] = Optional::Some(item);
         self.len += 1;
         Ok(())
     }
     pub fn get(&self, index: usize) -> Result<&T, Error> {
-        if index >= self.len { return Err(Error::Index); }
+        if index >= self.len || index >= N { return Err(Error::Index); }
         match &self.values[index] {
             Optional::Some(x) => Ok(x),
             Optional::None => Err(Error::Index),
@@ -32,42 +32,42 @@ pub struct Iter<'a, T, const N: usize> {
     back: usize,
 }
 
-impl<T: core::Copy, const N: usize> Sequence<T, N> {
+impl<T: core::marker::Copy, const N: usize> Sequence<T, N> {
     pub fn iter(&self) -> Iter<'_, T, N> {
         Iter { items: self, front: 0, back: self.len }
     }
 }
 
-impl<'a, T: core::Copy, const N: usize> Iter<'a, T, N> {
+impl<'a, T: core::marker::Copy, const N: usize> Iter<'a, T, N> {
     pub fn len(&self) -> usize { self.back - self.front }
-    pub fn next(&mut self) -> core::Option<&'a T> {
-        if self.front == self.back { return core::Option::None; }
+    pub fn next(&mut self) -> core::option::Option<&'a T> {
+        if self.front == self.back { return core::option::Option::None; }
         self.front += 1;
         match self.items.get(self.front - 1) {
-            Ok(v) => core::Option::Some(v), _ => core::Option::None,
+            Ok(v) => core::option::Option::Some(v), _ => core::option::Option::None,
         }
     }
-    pub fn next_back(&mut self) -> core::Option<&'a T> {
-        if self.front == self.back { return core::Option::None; }
+    pub fn next_back(&mut self) -> core::option::Option<&'a T> {
+        if self.front == self.back { return core::option::Option::None; }
         self.back -= 1;
         match self.items.get(self.back) {
-            Ok(v) => core::Option::Some(v), _ => core::Option::None,
+            Ok(v) => core::option::Option::Some(v), _ => core::option::Option::None,
         }
     }
 }
 
-impl<'a, T: core::Copy, const N: usize> crate::ser::Iterator for Iter<'a, T, N> {
+impl<'a, T: core::marker::Copy, const N: usize> crate::ser::Iterator for Iter<'a, T, N> {
     type Item = &'a T;
-    fn next(&mut self) -> core::Option<Self::Item> { Iter::next(self) }
+    fn next(&mut self) -> core::option::Option<Self::Item> { Iter::next(self) }
 }
 
-impl<T: Serialize + core::Copy, const N: usize> Serialize for Sequence<T, N> {
+impl<T: Serialize + core::marker::Copy, const N: usize> Serialize for Sequence<T, N> {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
         s.collect_seq(self.iter())
     }
 }
 
-impl<T: Deserialize + core::Copy, const N: usize> Deserialize for Sequence<T, N> {
+impl<T: Deserialize + core::marker::Copy, const N: usize> Deserialize for Sequence<T, N> {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
         let len = match input.sequence_len() { Ok(n) => n, Err(e) => return Err(e) };
         if len > N { return Err(Error::Capacity); }
@@ -120,7 +120,7 @@ pub struct Map<T, const N: usize> {
     entries: Sequence<(Text, T), N>,
 }
 
-impl<T: core::Copy, const N: usize> Map<T, N> {
+impl<T: core::marker::Copy, const N: usize> Map<T, N> {
     pub fn new() -> Self { Map { entries: Sequence::new() } }
     pub fn len(&self) -> usize { self.entries.len() }
 
@@ -143,46 +143,46 @@ impl<T: core::Copy, const N: usize> Map<T, N> {
 #[derive(Drop)]
 pub struct MapIter<'a, T, const N: usize> { inner: Iter<'a, (Text, T), N> }
 
-impl<T: core::Copy, const N: usize> Map<T, N> {
+impl<T: core::marker::Copy, const N: usize> Map<T, N> {
     pub fn iter(&self) -> MapIter<'_, T, N> { MapIter { inner: self.entries.iter() } }
 }
 
-impl<'a, T: core::Copy, const N: usize> MapIter<'a, T, N> {
+impl<'a, T: core::marker::Copy, const N: usize> MapIter<'a, T, N> {
     pub fn len(&self) -> usize { self.inner.len() }
-    pub fn next(&mut self) -> core::Option<(&'a Text, &'a T)> {
+    pub fn next(&mut self) -> core::option::Option<(&'a Text, &'a T)> {
         match self.inner.next() {
-            core::Option::Some(pair) => core::Option::Some((&pair.0, &pair.1)),
-            _ => core::Option::None,
+            core::option::Option::Some(pair) => core::option::Option::Some((&pair.0, &pair.1)),
+            _ => core::option::Option::None,
         }
     }
-    pub fn next_back(&mut self) -> core::Option<(&'a Text, &'a T)> {
+    pub fn next_back(&mut self) -> core::option::Option<(&'a Text, &'a T)> {
         match self.inner.next_back() {
-            core::Option::Some(pair) => core::Option::Some((&pair.0, &pair.1)),
-            _ => core::Option::None,
+            core::option::Option::Some(pair) => core::option::Option::Some((&pair.0, &pair.1)),
+            _ => core::option::Option::None,
         }
     }
 }
 
-impl<'a, T: core::Copy, const N: usize> crate::ser::Iterator for MapIter<'a, T, N> {
+impl<'a, T: core::marker::Copy, const N: usize> crate::ser::Iterator for MapIter<'a, T, N> {
     type Item = (&'a Text, &'a T);
-    fn next(&mut self) -> core::Option<Self::Item> { MapIter::next(self) }
+    fn next(&mut self) -> core::option::Option<Self::Item> { MapIter::next(self) }
 }
 
-impl<T: Serialize + core::Copy, const N: usize> Serialize for Map<T, N> {
+impl<T: Serialize + core::marker::Copy, const N: usize> Serialize for Map<T, N> {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
         s.collect_map(self.iter())
     }
 
     fn serialize_fields<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
         let mut it = self.iter();
-        while let core::Option::Some((k, v)) = it.next() {
+        while let core::option::Option::Some((k, v)) = it.next() {
             if let Err(e) = s.serialize_entry(k, v) { return Err(e); }
         }
         Ok(())
     }
 }
 
-impl<T: Deserialize + core::Copy, const N: usize> Deserialize for Map<T, N> {
+impl<T: Deserialize + core::marker::Copy, const N: usize> Deserialize for Map<T, N> {
     fn deserialize_flat<D: Deserializer, Owner: Deserialize>(input: &D) -> Result<Self, Error> {
         match input.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
         let mut map = Map::<T, N>::new();
@@ -207,7 +207,7 @@ impl<T: Deserialize + core::Copy, const N: usize> Deserialize for Map<T, N> {
     }
 }
 
-impl<T: core::Copy, const N: usize> Sequence<T, N> {
+impl<T: core::marker::Copy, const N: usize> Sequence<T, N> {
     pub fn capacity(&self) -> usize { N }
     pub fn is_empty(&self) -> bool { self.len == 0 }
 
@@ -269,6 +269,7 @@ impl<T: core::Copy, const N: usize> Sequence<T, N> {
 /// Fixed storage for serde_bytes-style binary data, independent of UTF-8.
 #[derive(Copy, Drop)]
 pub struct ByteBuf<const N: usize> { bytes: [u8; N], len: usize }
+impl<const N: usize> Clone for ByteBuf<N> { fn clone(&self) -> Self { *self } }
 
 impl<const N: usize> ByteBuf<N> {
     pub fn new() -> Self { ByteBuf { bytes: [0u8; N], len: 0 } }
@@ -316,4 +317,12 @@ impl<const N: usize> Deserialize for ByteBuf<N> {
         let mut visitor = ByteVisitor::<N> {};
         input.deserialize_byte_buf(&mut visitor)
     }
+}
+
+impl<T: core::marker::Copy, const N: usize> Clone for Sequence<T, N> {
+    fn clone(&self) -> Self { *self }
+}
+
+impl<T: core::marker::Copy, const N: usize> Clone for Map<T, N> {
+    fn clone(&self) -> Self { *self }
 }

@@ -1,12 +1,13 @@
+use ravel::SerializerExt;
 use ravel::{Serialize, Serializer, Document, Error, Sequence, Map, Text, from_value};
 use ravel::ser::Iterator;
-use core::Option::{Some, None};
+use core::option::Option::{Some, None};
 
 #[derive(Drop)]
 struct Range { next_value: u32, end: u32 }
 impl Iterator for Range {
     type Item = u32;
-    fn next(&mut self) -> core::Option<u32> {
+    fn next(&mut self) -> core::option::Option<u32> {
         if self.next_value == self.end { return None; }
         self.next_value += 1;
         Some(self.next_value)
@@ -26,7 +27,7 @@ impl Serialize for Item {
 struct Pairs { range: Range }
 impl Iterator for Pairs {
     type Item = (Text, Item);
-    fn next(&mut self) -> core::Option<Self::Item> {
+    fn next(&mut self) -> core::option::Option<Self::Item> {
         let n = match self.range.next() { Some(n) => n, None => return None };
         let key = match Text::from_bytes(&[b'a' + n as u8], 1) { Ok(t) => t, _ => return None };
         Some((key, Item { n }))

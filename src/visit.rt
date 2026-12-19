@@ -1,6 +1,6 @@
 //! A visitor chooses which shapes it accepts. Compound callbacks receive
 //! a cursor and may decode each member with a different target type.
-use crate::{Error, Deserialize, Deserializer, Kind, Optional};
+use crate::{DeserializerExt, Error, Deserialize, Deserializer, Kind, Optional};
 
 pub trait Visitor<T> {
     fn visit_unit(&mut self) -> Result<T, Error> { Err(Error::TypeMismatch) }
@@ -65,11 +65,11 @@ pub trait Visitor<T> {
 pub struct SeqAccess<'a, D> { input: &'a D, at: usize, len: usize }
 
 impl<'a, D: Deserializer> SeqAccess<'a, D> {
-    pub fn size_hint(&self) -> usize { self.len - self.at }
+    pub fn size_hint(&self) -> usize { if self.at < self.len { self.len - self.at } else { 0 } }
 
     pub fn next_element_seed<S: crate::DeserializeSeed + Drop>(&mut self, seed: S)
         -> Result<Optional<S::Value>, Error> {
-        if self.at == self.len { return Ok(Optional::None); }
+        if self.at >= self.len { return Ok(Optional::None); }
         let item = match self.input.get_index(self.at) { Ok(v) => v, Err(e) => return Err(e) };
         match seed.deserialize(&item) {
             Ok(value) => { self.at += 1; Ok(Optional::Some(value)) }
@@ -78,7 +78,7 @@ impl<'a, D: Deserializer> SeqAccess<'a, D> {
     }
 
     pub fn next_element<T: Deserialize>(&mut self) -> Result<Optional<T>, Error> {
-        if self.at == self.len { return Ok(Optional::None); }
+        if self.at >= self.len { return Ok(Optional::None); }
         let it = match self.input.element(self.at) { Ok(v) => v, Err(e) => return Err(e) };
         self.at += 1;
         Ok(Optional::Some(it))
@@ -89,13 +89,16 @@ impl<'a, D: Deserializer> SeqAccess<'a, D> {
 pub struct MapAccess<'a, D> { input: &'a D, at: usize, pending: bool }
 
 impl<'a, D: Deserializer> MapAccess<'a, D> {
-    pub fn size_hint(&self) -> usize { self.input.len() - self.at }
+    pub fn size_hint(&self) -> usize {
+        let len = self.input.len();
+        if self.at < len { len - self.at } else { 0 }
+    }
 
     /// A key must be followed by its value. A failed conversion leaves the
     /// cursor in place so the visitor can retry with another type.
     pub fn next_key<K: Deserialize>(&mut self) -> Result<Optional<K>, Error> {
         if self.pending { return Err(Error::Unbalanced); }
-        if self.at == self.input.len() { return Ok(Optional::None); }
+        if self.at >= self.input.len() { return Ok(Optional::None); }
         let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
         match pair.0.deserialize_value::<K>() {
             Ok(key) => { self.pending = true; Ok(Optional::Some(key)) }
@@ -119,7 +122,7 @@ impl<'a, D: Deserializer> MapAccess<'a, D> {
     pub fn next_key_seed<S: crate::DeserializeSeed + Drop>(&mut self, seed: S)
         -> Result<Optional<S::Value>, Error> {
         if self.pending { return Err(Error::Unbalanced); }
-        if self.at == self.input.len() { return Ok(Optional::None); }
+        if self.at >= self.input.len() { return Ok(Optional::None); }
         let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
         match seed.deserialize(&pair.0) {
             Ok(key) => { self.pending = true; Ok(Optional::Some(key)) }
@@ -143,7 +146,7 @@ impl<'a, D: Deserializer> MapAccess<'a, D> {
 
     pub fn next_entry<K: Deserialize + Drop, V: Deserialize>(&mut self) -> Result<Optional<(K, V)>, Error> {
         if self.pending { return Err(Error::Unbalanced); }
-        if self.at == self.input.len() { return Ok(Optional::None); }
+        if self.at >= self.input.len() { return Ok(Optional::None); }
         let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
         let k = match pair.0.deserialize_value::<K>() { Ok(v) => v, Err(e) => return Err(e) };
         let v = match pair.1.deserialize_value::<V>() { Ok(v) => v, Err(e) => return Err(e) };
@@ -181,7 +184,7 @@ pub(crate) fn dispatch<D: Deserializer, T, V: Visitor<T>>(input: &D, visitor: &m
 pub struct EnumAccess<'a, D> { input: &'a D }
 
 #[derive(Drop)]
-pub struct VariantAccess<D> { payload: core::Option<D> }
+pub struct VariantAccess<D> { payload: core::option::Option<D> }
 
 pub(crate) fn tagged<D: Deserializer, T, V: Visitor<T>>(input: &D, visitor: &mut V)
     -> Result<T, Error> {
@@ -197,13 +200,13 @@ impl<'a, D: Deserializer> EnumAccess<'a, D> {
     pub fn variant<T: Deserialize>(self) -> Result<(T, VariantAccess<D>), Error> {
         if let Kind::String = self.input.kind() {
             return match T::deserialize(self.input) {
-                Ok(tag) => Ok((tag, VariantAccess { payload: core::Option::None })),
+                Ok(tag) => Ok((tag, VariantAccess { payload: core::option::Option::None })),
                 Err(e) => Err(e),
             };
         }
         let (key, value) = match self.input.get_entry(0) { Ok(pair) => pair, Err(e) => return Err(e) };
         match key.deserialize_value::<T>() {
-            Ok(tag) => Ok((tag, VariantAccess { payload: core::Option::Some(value) })),
+            Ok(tag) => Ok((tag, VariantAccess { payload: core::option::Option::Some(value) })),
             Err(e) => Err(e),
         }
     }
@@ -212,13 +215,13 @@ impl<'a, D: Deserializer> EnumAccess<'a, D> {
         -> Result<(S::Value, VariantAccess<D>), Error> {
         if let Kind::String = self.input.kind() {
             return match seed.deserialize(self.input) {
-                Ok(tag) => Ok((tag, VariantAccess { payload: core::Option::None })),
+                Ok(tag) => Ok((tag, VariantAccess { payload: core::option::Option::None })),
                 Err(e) => Err(e),
             };
         }
         let (key, value) = match self.input.get_entry(0) { Ok(pair) => pair, Err(e) => return Err(e) };
         match seed.deserialize(&key) {
-            Ok(tag) => Ok((tag, VariantAccess { payload: core::Option::Some(value) })),
+            Ok(tag) => Ok((tag, VariantAccess { payload: core::option::Option::Some(value) })),
             Err(e) => Err(e),
         }
     }
@@ -227,36 +230,36 @@ impl<'a, D: Deserializer> EnumAccess<'a, D> {
 impl<D: Deserializer> VariantAccess<D> {
     pub fn unit_variant(self) -> Result<(), Error> {
         match self.payload {
-            core::Option::None => Ok(()),
-            core::Option::Some(value) => <() as Deserialize>::deserialize(&value),
+            core::option::Option::None => Ok(()),
+            core::option::Option::Some(value) => <() as Deserialize>::deserialize(&value),
         }
     }
 
     pub fn newtype_variant<T: Deserialize>(self) -> Result<T, Error> {
         match self.payload {
-            core::Option::Some(value) => value.deserialize_value::<T>(),
-            core::Option::None => Err(Error::TypeMismatch),
+            core::option::Option::Some(value) => value.deserialize_value::<T>(),
+            core::option::Option::None => Err(Error::TypeMismatch),
         }
     }
 
     pub fn newtype_variant_seed<S: crate::DeserializeSeed + Drop>(self, seed: S) -> Result<S::Value, Error> {
         match self.payload {
-            core::Option::Some(value) => seed.deserialize(&value),
-            core::Option::None => Err(Error::TypeMismatch),
+            core::option::Option::Some(value) => seed.deserialize(&value),
+            core::option::Option::None => Err(Error::TypeMismatch),
         }
     }
 
     pub fn tuple_variant<T, V: Visitor<T>>(self, len: usize, visitor: &mut V) -> Result<T, Error> {
         match self.payload {
-            core::Option::Some(value) => value.deserialize_tuple(len, visitor),
-            core::Option::None => Err(Error::TypeMismatch),
+            core::option::Option::Some(value) => value.deserialize_tuple(len, visitor),
+            core::option::Option::None => Err(Error::TypeMismatch),
         }
     }
 
     pub fn struct_variant<T, V: Visitor<T>>(self, visitor: &mut V) -> Result<T, Error> {
         match self.payload {
-            core::Option::Some(value) => value.deserialize_struct(visitor),
-            core::Option::None => Err(Error::TypeMismatch),
+            core::option::Option::Some(value) => value.deserialize_struct(visitor),
+            core::option::Option::None => Err(Error::TypeMismatch),
         }
     }
 }

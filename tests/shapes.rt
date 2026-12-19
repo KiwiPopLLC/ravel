@@ -80,7 +80,7 @@ pub fn run() -> u8 {
 
 ravel::record! {
     #[ravel(tag = "type", content = "data")]
-    enum Tagged { End, Id(u8), Maybe(core::Option<u8>), Pair(u8, bool), Open { id: u8 } }
+    enum Tagged { End, Id(u8), Maybe(core::option::Option<u8>), Pair(u8, bool), Open { id: u8 } }
 }
 
 fn tagged() -> u8 {

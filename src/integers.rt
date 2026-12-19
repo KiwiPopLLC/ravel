@@ -1,5 +1,6 @@
 //! Range check before narrowing. Invalid digits and overflow use the
 //! same error as the full-width integer deserializers.
+use core::convert::TryFrom;
 use crate::{Serialize, Serializer, Deserialize, Deserializer, Error};
 
 impl Serialize for i8 {
@@ -102,7 +103,7 @@ impl Deserialize for isize {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
         input.expect_scalar("i64");
         let n = match input.as_i64() { Ok(v) => v, Err(e) => return Err(e) };
-        Ok(n as isize)
+        match isize::try_from(n) { Ok(v) => Ok(v), Err(_) => Err(Error::Number) }
     }
 }
 
@@ -116,7 +117,7 @@ impl Deserialize for usize {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
         input.expect_scalar("u64");
         let n = match input.as_u64() { Ok(v) => v, Err(e) => return Err(e) };
-        Ok(n as usize)
+        match usize::try_from(n) { Ok(v) => Ok(v), Err(_) => Err(Error::Number) }
     }
 }
 

@@ -1,3 +1,4 @@
+#![dialect(Rust)]
 //! Generate the shortest round-tripping significand. Track both neighbors
 //! exactly because the spacing differs just below a normal power of two.
 use super::{Big, Format};

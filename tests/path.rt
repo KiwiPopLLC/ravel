@@ -1,7 +1,10 @@
+use ravel::SerializerExt;
 use ravel::{Document, Serializer, Deserialize, Error, PathError, from_value_with_path};
 
 #[derive(Deserialize, Copy)]
 struct Pair { values: (u8, bool) }
+impl Clone for Pair { fn clone(&self) -> Self { *self } }
+
 
 pub fn run() -> u8 {
     let long = overflow(); if long != 0 { return long; }

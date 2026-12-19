@@ -1,3 +1,4 @@
+use ravel::{SerializerExt, DeserializerExt};
 use ravel::{Serialize, Deserialize, Deserializer, Visitor, Document, Error, IgnoredAny, to_value, from_value};
 
 #[derive(Drop)]
@@ -25,17 +26,17 @@ pub fn run() -> u8 {
     let mut i = 0u32;
     while i <= 0x10ffff {
         match char::from_u32(i) {
-            core::Option::Some(c) => {
+            core::option::Option::Some(c) => {
                 if i >= 0xd800 && i <= 0xdfff { return 1; }
                 if let Err(_) = to_value(&c, &mut doc) { return 2; }
                 let result: char = match from_value(&doc) { Ok(c) => c, _ => return 3 };
                 if result as u32 != i { return 4; }
             }
-            core::Option::None => if i < 0xd800 || i > 0xdfff { return 5; },
+            core::option::Option::None => if i < 0xd800 || i > 0xdfff { return 5; },
         }
         i += 1;
     }
-    if let core::Option::Some(_) = char::from_u32(0x110000) { return 6; }
+    if let core::option::Option::Some(_) = char::from_u32(0x110000) { return 6; }
     match visitor.visit_char('\u{1f600}') { Ok(4) => {}, _ => return 7 }
     let mut item = Item { key: 'a', value: 5 };
     if let Err(_) = to_value(&Item { key: '\u{20ac}', value: 8 }, &mut doc) { return 8; }

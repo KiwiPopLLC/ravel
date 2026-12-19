@@ -4,6 +4,8 @@ use crate::{Error, Text};
 
 #[derive(Copy, Drop)]
 pub enum Rule { Identity, Upper, Pascal, Camel, Kebab, ScreamingKebab }
+impl Clone for Rule { fn clone(&self) -> Self { *self } }
+
 
 pub fn field(rule: Rule, mut bytes: [u8; 128], len: usize) -> Result<Text, Error> {
     if len > 128 { return Err(Error::Capacity); }
@@ -40,6 +42,8 @@ pub fn field(rule: Rule, mut bytes: [u8; 128], len: usize) -> Result<Text, Error
 
 #[derive(Copy, Drop)]
 pub enum VariantRule { Lower, Upper, Pascal, Camel, Snake, ScreamingSnake, Kebab, ScreamingKebab }
+impl Clone for VariantRule { fn clone(&self) -> Self { *self } }
+
 
 /// Serde starts a new word at every uppercase letter, including acronyms.
 /// Separator insertion may expand an otherwise valid 128-byte identifier.

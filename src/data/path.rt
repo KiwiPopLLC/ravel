@@ -1,10 +1,12 @@
 //! Track child errors during one synchronous, borrowed document decode.
 use super::{Document, ValueRef, Kind};
 use crate::{Error, Text, Deserialize, Deserializer};
-use core::UnsafeCell;
+use core::cell::UnsafeCell;
 
 #[derive(Copy, Drop)]
 pub struct Path { bytes: [u8; 128], len: usize, overflow: bool }
+impl Clone for Path { fn clone(&self) -> Self { *self } }
+
 
 impl Path {
     pub fn new() -> Self { Path { bytes: [0u8; 128], len: 0, overflow: false } }

@@ -9,6 +9,7 @@ A format-independent serialization library for [Rattle](https://github.com/anthr
 Import the traits and derive macros together. The [compiled examples](tests/derive.rt) cover named structs, including simple generic parameters, and enums. The [shape tests](tests/shapes.rt) show how to mix unit, newtype, tuple and named variants.
 
 ```rattle
+#![dialect(Rust)]
 use ravel::{Serialize, Deserialize};
 
 #[derive(Serialize, Deserialize, Drop)]
@@ -37,9 +38,13 @@ ravel::record! {
 }
 ```
 
-A default is evaluated only for a missing key. It never hides invalid input. A skipped field is omitted when serializing and initialized from the expression when reading, even if the input supplied a value. Use distinct wire names. For variants with multiple unnamed fields or custom validation, write the traits directly. Derived code needs `core::stringify!`, string length and byte access. The [bootstrap core](bootstrap/core/lib.rt) supplies them for these tests.
+A default is evaluated only for a missing key. It never hides invalid input. A skipped field is omitted when serializing and initialized from the expression when reading, even if the input supplied a value. Use distinct wire names. For variants with multiple unnamed fields or custom validation, write the traits directly. Derived code needs `core::stringify!`, string length and byte access. The pinned standard core supplies them.
 
 ## Serialize and deserialize
+
+For generic field, element and visitor methods, import `ravel::SerializerExt` or `ravel::DeserializerExt` alongside the base traits. Every serializer and deserializer gets these helpers automatically. Keep implementations of the primitive operations on the base traits. The extension traits group helpers that rely on the base operations.
+
+In plain Rattle, types that implement `Deserialize` or `Deserializer` must implement `Drop`. The example derives above use the Rust dialect, which supplies this automatically.
 
 Implement `Serialize::serialize` once for a type. A `Serializer` accepts scalars, sequences and maps. A struct calls `serialize_struct`, writes each `serialize_field`, then calls `end`. Implement `Deserialize::deserialize` to read named fields or sequence elements from a `Deserializer`. See [a custom struct with a full-width signed and unsigned field](tests/tree.rt) and [a visitor that accepts multiple shapes](tests/access.rt).
 
@@ -115,7 +120,7 @@ digits the parser records whether a discarded digit was nonzero to
 resolve exact midpoints. It rejects tokens longer than one billion bytes.
 The [tests](tests/floats.rt) include adjacent binary values, decimal
 midpoints, overflow and a tie broken by the last digit of an 840-byte token.
-The bootstrap implements `to_bits` and `from_bits` for both float types.
+The standard core implements `to_bits` and `from_bits` for both float types.
 
 ### Exact decimals
 
@@ -218,16 +223,30 @@ place. Decode an unwanted validated subtree as `IgnoredAny` to skip it.
 
 ## Build and test
 
-Use the [self-hosted Rattle compiler at 3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle#building-from-source)
-on x86-64 Linux. Put its `rattle/build` directory on `PATH` and run these
-commands in Bash from the repository root.
+Use the self-hosted compiler from [Rattle 3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56). Keep the upstream checkout named `rattle` beside `ravel` and `ravel-json`. The manifest uses the upstream standard core. Run the following from this repository for a quick test on x86-64 Linux.
 
 ```bash
-manifest=crates
-mapfile -t inputs < <(sed 's/ /=/; s/ /,/g' "$manifest")
-rattle build --unproved --crate-name app --output ./test-app \
-    --library-crates core,os "${inputs[@]}" && ./test-app
+mapfile -t inputs < <(sed 's/ /=/; s/ /,/g' crates)
+rattle build --unproved --library-crates core --crate-name app --output ./test-app "${inputs[@]}" && ./test-app
 ```
+
+For the bootstrap build, use `crates-bootstrap` in place of `crates`.
+Rokio integrations use the same source with Rokio's bootstrap core.
+Keep the Ravel, Ravel JSON and Rokio revisions together. The bootstrap
+cores supply the runtime checks for Rust dialect modules on Linux x86-64.
+Import `ravel::SerializerExt` and `ravel::DeserializerExt` for generic
+field, element and visitor helpers.
+
+### Proof scope
+
+The expanded API has passed behavioral tests only. See the
+[current proof status](PARITY.md#standard-core-and-bootstrap-builds). The verification
+inputs here apply to the standard core manifest. The bootstrap adapters
+have no formal verification.
+
+The fast test skips verification. A verified build must pass the contracts, theorem and typing steps for the libraries, then check the application's theorem and Linux verdict. Include [proofs/Lib.antt](proofs/Lib.antt) as `--antt Lib.antt=proofs/Lib.antt` in this library's theorem step. It selects the standard core tactic.
+
+The crate root uses plain Rattle. Modules marked `#![dialect(Rust)]` use runtime bounds and arithmetic checks, and integer casts there can truncate. A completed proof would cover safety under the declared contracts. It would allow panics and would not establish complete format correctness. Run the test program as a separate behavior check.
 
 A successful test exits with zero. This build skips proofs. Use trusted
 local fixtures only.
@@ -254,7 +273,7 @@ current object and `sort_all_objects()` includes its descendants.
 time. Use `sequence.iter()` or `map.iter()` for borrowed items in insertion
 order. Both cursors support `len`, `next` and `next_back`. To generate values
 directly, implement `ravel::ser::Iterator` with an associated `Item` and
-`next(&mut self) -> core::Option<Self::Item>`. Map items are pairs. The
+`next(&mut self) -> core::option::Option<Self::Item>`. Map items are pairs. The
 bootstrap core lacks Rust's `IntoIterator`, and the opening callbacks take
 no length hint. Collected items must support `Serialize` and `Drop`.
 
@@ -263,7 +282,7 @@ that item and leaves the rest unread. The serializer stops before `end`
 and may contain a partial compound. Clear a directly used document before
 retrying. See the [collection tests](tests/collect.rt).
 
-Both `core::Option<T>` and `ravel::Optional<T>` map missing fields and null values to `None` in derived records. Explicit defaults take precedence on missing fields. Present values of the wrong type remain errors. Custom types may override `Deserialize::missing_field`.
+Both `core::option::Option<T>` and `ravel::Optional<T>` map missing fields and null values to `None` in derived records. Explicit defaults take precedence on missing fields. Present values of the wrong type remain errors. Custom types may override `Deserialize::missing_field`.
 
 ### Editing sequences
 
@@ -275,7 +294,7 @@ separately. The Raxum form adapter uses this distinction to expose
 one scalar as a singleton list and a map as ordered pairs.
 
 `Deserializer::is_none<T>` controls absent values for `Optional<T>` and
-`core::Option<T>`. It defaults to null. A text format can also check
+`core::option::Option<T>`. It defaults to null. A text format can also check
 `T::is_numeric_or_bool()` when deciding how to interpret an empty
 component. This leaves ordinary document and JSON semantics unchanged.
 

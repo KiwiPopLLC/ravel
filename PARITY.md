@@ -56,6 +56,21 @@ a decode-only field and an encode-only field. The same cases passed
 with standalone functions and with a nested `with` module plus qualified
 paths for the two directional hooks.
 
+## Standard core and bootstrap builds
+
+The same library sources and test programs passed with both [the upstream
+core](crates) and [the bootstrap core](crates-bootstrap). The standard
+manifest needs the pinned Rattle checkout as a sibling. Rokio integrations
+use Rokio's bootstrap core. Both bootstrap cores rejected out-of-range
+indexing, arithmetic overflow and division by zero in separate test processes.
+
+The proof check on the expanded API is incomplete. The pinned compiler
+checked the logic and the standard core contracts. The Ravel contracts
+step stopped with SIGTRAP under a 14,500,000 KiB virtual memory limit
+after earlier runs approached the machine's memory limit. This prevented
+checking the Ravel and Ravel JSON theorems. The behavioral results here
+carry no formal safety guarantee.
+
 ## Remaining differences
 
 * Field hooks support owned named records. Tuple and enum fields

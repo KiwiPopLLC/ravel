@@ -1,3 +1,4 @@
+#![dialect(Rust)]
 //! Fixed-size unsigned arithmetic for exact decimal and binary scaling.
 //! With 800 significant decimal digits and decimal order at least -324,
 //! the largest power of ten needed is 10^1123 (3731 bits). Normalizing
@@ -62,7 +63,7 @@ impl Big {
     }
 
     pub(super) fn shift(&mut self, bits: i32)
-        requires { 0 ≤ bits }
+        requires { pos 0 ≤ℤ bits }
     {
         let whole = (bits / 32) as usize;
         if whole > 0 && self.used != 0 {

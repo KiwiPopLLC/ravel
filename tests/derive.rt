@@ -81,18 +81,18 @@ fn variants() -> u8 {
 }
 
 #[derive(Serialize, Deserialize, Drop)]
-struct Settings { active: core::Option<bool> }
+struct Settings { active: core::option::Option<bool> }
 
 fn options() -> u8 {
     let mut doc = Document::<6, 32>::new();
-    let original = Settings { active: core::Option::Some(false) };
+    let original = Settings { active: core::option::Option::Some(false) };
     if let Err(_) = to_value(&original, &mut doc) { return 180; }
     let back: Settings = match from_value(&doc) { Ok(v) => v, _ => return 181 };
-    match back.active { core::Option::Some(false) => {}, _ => return 182 }
-    let absent = Settings { active: core::Option::None };
+    match back.active { core::option::Option::Some(false) => {}, _ => return 182 }
+    let absent = Settings { active: core::option::Option::None };
     if let Err(_) = to_value(&absent, &mut doc) { return 183; }
     let back: Settings = match from_value(&doc) { Ok(v) => v, _ => return 184 };
-    match back.active { core::Option::None => 0, _ => 185 }
+    match back.active { core::option::Option::None => 0, _ => 185 }
 }
 
 ravel::record! {

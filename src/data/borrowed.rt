@@ -49,6 +49,7 @@ macro_rules! view {
     ($name:ident, $access:ident, $serialize:ident) => {
         #[derive(Copy, Drop)]
         pub struct $name<'de, const B: usize> { bytes: &'de [u8; B], start: usize, len: usize }
+        impl<'de, const B: usize> Clone for $name<'de, B> { fn clone(&self) -> Self { *self } }
 
         impl<'de, const B: usize> $name<'de, B> {
             pub fn len(&self) -> usize { self.len }
@@ -138,7 +139,7 @@ macro_rules! scalar {
 scalar!(bool, u8, i8, u16, i16, u32, i32, u64, i64, u128, i128, usize, isize,
     f32, f64, char, crate::Decimal, crate::Text, crate::IgnoredAny, ());
 
-impl<'de, const E: usize, const B: usize, T: BorrowDeserialize<'de, E, B> + core::Copy,
+impl<'de, const E: usize, const B: usize, T: BorrowDeserialize<'de, E, B> + core::marker::Copy,
     const N: usize> BorrowDeserialize<'de, E, B> for crate::Sequence<T, N> {
     fn borrow_deserialize(input: &ValueRef<'de, E, B>) -> Result<Self, PathError> {
         let mut iter = match input.as_array() { Ok(v) => v, Err(e) => return Err(input.path_error(e)) };
@@ -153,7 +154,7 @@ impl<'de, const E: usize, const B: usize, T: BorrowDeserialize<'de, E, B> + core
     }
 }
 
-impl<'de, const E: usize, const B: usize, T: BorrowDeserialize<'de, E, B> + core::Copy,
+impl<'de, const E: usize, const B: usize, T: BorrowDeserialize<'de, E, B> + core::marker::Copy,
     const N: usize> BorrowDeserialize<'de, E, B> for crate::Map<T, N> {
     fn borrow_deserialize(input: &ValueRef<'de, E, B>) -> Result<Self, PathError> {
         let mut iter = match input.as_object() { Ok(v) => v, Err(e) => return Err(input.path_error(e)) };

@@ -1,3 +1,4 @@
+use crate::DeserializerExt;
 //! A char is one Unicode scalar, including NUL and noncharacters.
 use crate::{Deserialize, Deserializer, Error, Serialize, Serializer, Visitor};
 
@@ -55,7 +56,7 @@ impl Visitor<char> for Character {
             i += 1;
         }
         match char::from_u32(code) {
-            core::Option::Some(c) => Ok(c), _ => Err(Error::TypeMismatch),
+            core::option::Option::Some(c) => Ok(c), _ => Err(Error::TypeMismatch),
         }
     }
 }

@@ -1,6 +1,6 @@
 use crate::{Document, Error, Text, Kind, Optional};
 
-pub trait Deserialize {
+pub trait Deserialize: Drop {
     /// Formats with empty form fields may omit optional primitive numbers and booleans.
     fn is_numeric_or_bool() -> bool { false }
 
@@ -47,6 +47,14 @@ pub trait Deserializer: Drop {
     }
 
     fn is_human_readable(&self) -> bool { true }
+    fn deserialize_unit<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match self.kind() { Kind::Null => visitor.visit_unit(), _ => Err(Error::TypeMismatch) }
+    }
+
+    fn deserialize_char<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        self.deserialize_str(visitor)
+    }
+
     fn kind(&self) -> Kind;
     fn len(&self) -> usize;
 
@@ -103,7 +111,10 @@ pub trait Deserializer: Drop {
             Err(e) => Err(e),
         }
     }
+}
 
+/// Generic helpers built on the base trait operations.
+pub trait DeserializerExt: Deserializer {
     fn deserialize_bytes<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
         match self.kind() {
             Kind::String => visitor.visit_borrowed_bytes(self),
@@ -129,20 +140,12 @@ pub trait Deserializer: Drop {
         visitor.visit_unit()
     }
 
-    fn deserialize_char<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
-        self.deserialize_str(visitor)
-    }
-
     fn deserialize_str<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
         match self.kind() { Kind::String => self.deserialize_any(visitor), _ => Err(Error::TypeMismatch) }
     }
 
     fn deserialize_string<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
         match self.kind() { Kind::String => self.deserialize_any(visitor), _ => Err(Error::TypeMismatch) }
-    }
-
-    fn deserialize_unit<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
-        match self.kind() { Kind::Null => self.deserialize_any(visitor), _ => Err(Error::TypeMismatch) }
     }
 
     fn deserialize_unit_struct<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
@@ -246,6 +249,8 @@ pub trait Deserializer: Drop {
     }
 }
 
+impl<S: Deserializer> DeserializerExt for S {}
+
 pub fn from_value<T: Deserialize, const E: usize, const B: usize>(
     document: &Document<E, B>,
 ) -> Result<T, Error> {
@@ -327,6 +332,8 @@ impl<T: Deserialize, X: Deserialize> Deserialize for Result<T, X> {
 /// Discard an already validated subtree without allocating a second document.
 #[derive(Copy, Drop)]
 pub struct IgnoredAny {}
+impl Clone for IgnoredAny { fn clone(&self) -> Self { *self } }
+
 
 impl Visitor<IgnoredAny> for IgnoredAny {
     fn visit_bool(&mut self, _v: bool) -> Result<IgnoredAny, Error> { Ok(*self) }
@@ -370,12 +377,12 @@ impl Deserialize for IgnoredAny {
     }
 }
 
-impl<T: Deserialize> Deserialize for core::Option<T> {
-    fn missing_field() -> Result<Self, Error> { Ok(core::Option::None) }
+impl<T: Deserialize> Deserialize for core::option::Option<T> {
+    fn missing_field() -> Result<Self, Error> { Ok(core::option::Option::None) }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
-        if input.is_none::<T>() { return Ok(core::Option::None); }
+        if input.is_none::<T>() { return Ok(core::option::Option::None); }
         match T::deserialize(input) {
-            Ok(it) => Ok(core::Option::Some(it)),
+            Ok(it) => Ok(core::option::Option::Some(it)),
             Err(e) => Err(e),
         }
     }
