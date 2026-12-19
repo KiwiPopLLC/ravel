@@ -24,6 +24,12 @@ pub trait Deserializer: Drop {
     fn is_human_readable(&self) -> bool { true }
     fn kind(&self) -> Kind;
     fn len(&self) -> usize;
+
+    /// Formats supporting both keyed and positional access may expose
+    /// a tuple view in addition to their ordinary map representation.
+    fn tuple_len(&self) -> Result<usize, Error> {
+        match self.kind() { Kind::Array => Ok(self.len()), _ => Err(Error::TypeMismatch) }
+    }
     fn get<const N: usize>(&self, key: &[u8; N], len: usize) -> Result<Self, Error>;
     fn get_index(&self, index: usize) -> Result<Self, Error>;
     fn get_entry(&self, index: usize) -> Result<(Self, Self), Error>;

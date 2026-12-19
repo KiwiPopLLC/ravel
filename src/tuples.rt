@@ -1,5 +1,5 @@
 //! Heterogeneous tuples have a fixed length, including one-element tuples.
-use crate::{Error, Kind, Serialize, Serializer, Deserialize, Deserializer};
+use crate::{Error, Serialize, Serializer, Deserialize, Deserializer};
 
 macro_rules! tuple {
     ($len:literal; $($ty:ident $index:tt),+) => {
@@ -12,8 +12,9 @@ macro_rules! tuple {
         }
         impl<$($ty: Deserialize + Drop),+> Deserialize for ($($ty,)+) {
             fn deserialize<In: Deserializer>(input: &In) -> Result<Self, Error> {
-                match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
-                if input.len() != $len { return Err(Error::Index); }
+                match input.tuple_len() {
+                    Ok($len) => {}, Ok(_) => return Err(Error::Index), Err(e) => return Err(e),
+                }
                 Ok(($(match input.element::<$ty>($index) {
                     Ok(value) => value, Err(e) => return Err(e),
                 },)+))

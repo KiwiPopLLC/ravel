@@ -22,6 +22,10 @@ pub fn run() -> u8 {
     if let Err(_) = to_value(&[1i16, -2, 3], &mut doc) { return 210; }
     let signed: [i16; 3] = match from_value(&doc) { Ok(v) => v, Err(_) => return 211 };
     if signed[1] != -2 { return 212; }
+    let exact: Result<(i16, i16, i16), Error> = from_value(&doc);
+    match exact { Ok((1, -2, 3)) => {}, _ => return 239 }
+    let partial: Result<(i16, i16), Error> = from_value(&doc);
+    match partial { Err(Error::Index) => {}, _ => return 240 }
     let short: Result<[i16; 2], Error> = from_value(&doc);
     match short { Err(Error::Index) => {}, _ => return 213 }
     let unsigned: Result<[u16; 3], Error> = from_value(&doc);

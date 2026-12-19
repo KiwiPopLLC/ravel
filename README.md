@@ -287,3 +287,9 @@ still ignore extra keys.
 Use `#[ravel(transparent)]` on a named struct with one plain field to
 delegate serialization and deserialization directly to its field type.
 See [the examples](tests/derive.rt).
+
+Formats that expose both named and ordered fields can override
+`Deserializer::tuple_len` and `get_index` for heterogeneous tuples.
+The default requires an array. Tuples still reject length mismatches
+with `Error::Index`. This lets the Raxum path adapter decode a route's
+captures by name or in pattern order.
