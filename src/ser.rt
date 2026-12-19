@@ -3,6 +3,7 @@ use crate::{Error, Text, Document};
 use crate::number::decimal;
 
 pub trait Serialize {
+    fn is_none(&self) -> bool { false }
     fn serialize<S: Serializer>(&self, serializer: &mut S) -> Result<(), Error>;
 }
 
@@ -105,6 +106,7 @@ pub fn to_value<T: Serialize, const E: usize, const B: usize>(
 #[derive(Drop)]
 pub enum Optional<T> { None, Some(T) }
 impl<T: Serialize> Serialize for Optional<T> {
+    fn is_none(&self) -> bool { match self { Optional::None => true, _ => false } }
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
         match self {
             Optional::Some(it) => it.serialize(s),

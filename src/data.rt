@@ -23,12 +23,21 @@ pub struct Document<const E: usize, const B: usize> {
     count: usize,
     used: usize,
     parent: usize,
+    detailed: bool,
 }
 
 impl<const E: usize, const B: usize> Document<E, B> {
     pub fn new() -> Document<E, B> {
         let empty = Node { kind: Kind::Null, start: 0, len: 0, after: 0 };
-        Document { nodes: [empty; E], bytes: [0u8; B], count: 0, used: 0, parent: E }
+        Document { nodes: [empty; E], bytes: [0u8; B], count: 0, used: 0, parent: E, detailed: false }
+    }
+
+    /// Only this read annotates failures. The underlying document stays reusable.
+    pub fn decode_detailed<T: crate::Deserialize>(&mut self) -> Result<T, Error> {
+        self.detailed = true;
+        let result = crate::from_value(self);
+        self.detailed = false;
+        result
     }
 
     pub fn clear(&mut self) {
@@ -136,6 +145,36 @@ pub struct ValueRef<'a, const E: usize, const B: usize> {
 impl<'a, const E: usize, const B: usize> ValueRef<'a, E, B> {
     fn node(&self) -> Node { self.doc.nodes[self.index] }
 
+    fn advance(&self, pos: &mut usize) -> Result<Self, Error> {
+        let first = self.index + 1;
+        if *pos >= self.node().after - 1 - first { return Err(Error::Index); }
+        let index = first + *pos;
+        let node = self.doc.nodes[index];
+        if let Kind::End = node.kind { return Err(Error::Index); }
+        *pos = node.after - first;
+        Ok(ValueRef { doc: self.doc, index })
+    }
+
+    pub fn as_array(&self) -> Result<Children<'a, E, B>, Error> {
+        if !self.is_array() { return Err(Error::TypeMismatch); }
+        self.children()
+    }
+
+    pub fn as_object(&self) -> Result<Children<'a, E, B>, Error> {
+        if !self.is_object() { return Err(Error::TypeMismatch); }
+        self.children()
+    }
+
+    pub fn lookup<const N: usize>(&self, key: &[u8; N]) -> Result<crate::Optional<Self>, Error> {
+        match self.get(key, N) {
+            Ok(value) => Ok(crate::Optional::Some(value)),
+            Err(Error::MissingKey) => Ok(crate::Optional::None),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn decode<T: crate::Deserialize>(&self) -> Result<T, Error> { T::deserialize(self) }
+
     pub fn children(&self) -> Result<Children<'a, E, B>, Error> {
         match self.node().kind {
             Kind::Object | Kind::Array => Ok(Children {
@@ -175,6 +214,16 @@ pub struct Children<'a, const E: usize, const B: usize> {
 }
 
 impl<'a, const E: usize, const B: usize> Children<'a, E, B> {
+    pub fn next_entry(&mut self) -> Result<(ValueRef<'a, E, B>, ValueRef<'a, E, B>), Error> {
+        let key = match self.next() { Ok(k) => k, Err(e) => return Err(e) };
+        if !key.is_string() { return Err(Error::TypeMismatch); }
+        match self.next() { Ok(value) => Ok((key, value)), Err(e) => Err(e) }
+    }
+
+    pub fn next_as<T: crate::Deserialize>(&mut self) -> Result<T, Error> {
+        match self.next() { Ok(item) => T::deserialize(&item), Err(e) => Err(e) }
+    }
+
     pub fn has_next(&self) -> bool { self.next < self.end }
     pub fn next(&mut self) -> Result<ValueRef<'a, E, B>, Error> {
         if self.next >= self.end { return Err(Error::Index); }
@@ -185,6 +234,23 @@ impl<'a, const E: usize, const B: usize> Children<'a, E, B> {
 }
 
 impl<'a, const E: usize, const B: usize> Deserializer for ValueRef<'a, E, B> {
+    fn replay<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
+        crate::Serialize::serialize(self, out)
+    }
+
+    fn next_item(&self, pos: &mut usize) -> Result<Self, Error> {
+        if !self.is_array() { return Err(Error::TypeMismatch); }
+        self.advance(pos)
+    }
+
+    fn next_pair(&self, pos: &mut usize) -> Result<(Self, Self), Error> {
+        if !self.is_object() { return Err(Error::TypeMismatch); }
+        let key = match self.advance(pos) { Ok(k) => k, Err(e) => return Err(e) };
+        if !key.is_string() { return Err(Error::TypeMismatch); }
+        match self.advance(pos) { Ok(v) => Ok((key, v)), Err(e) => Err(e) }
+    }
+
+    fn detailed(&self) -> bool { self.doc.detailed }
     fn kind(&self) -> Kind { self.node().kind }
 
     fn len(&self) -> usize {
@@ -343,6 +409,39 @@ impl<'a, const E: usize, const B: usize> crate::Serialize for ValueRef<'a, E, B>
                 Kind::End => s.end(),
             };
             if let Err(e) = step { return Err(e); }
+            i += 1;
+        }
+        Ok(())
+    }
+}
+
+impl<'a, const E: usize, const B: usize> ValueRef<'a, E, B> {
+    /// Check every object, including objects in arrays and ignored fields.
+    /// Walk preorder without recursion. Keys need not fit in Text.
+    pub fn validate_unique(&self) -> Result<(), Error> {
+        let mut i = self.index;
+        while i < self.node().after {
+            let object = ValueRef { doc: self.doc, index: i };
+            if object.is_object() {
+                let end = object.node().after - 1;
+                let mut key = i + 1;
+                while key < end {
+                    let a = self.doc.nodes[key];
+                    let mut other = i + 1;
+                    while other < key {
+                        let b = self.doc.nodes[other];
+                        if a.len == b.len {
+                            let mut n = 0usize;
+                            while n < a.len && self.doc.bytes[a.start + n] == self.doc.bytes[b.start + n] {
+                                n += 1;
+                            }
+                            if n == a.len { return Err(Error::DuplicateKey); }
+                        }
+                        other = self.doc.nodes[other + 1].after;
+                    }
+                    key = self.doc.nodes[key + 1].after;
+                }
+            }
             i += 1;
         }
         Ok(())

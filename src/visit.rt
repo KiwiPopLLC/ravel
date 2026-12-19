@@ -1,6 +1,6 @@
 //! A visitor chooses which shapes it accepts. Compound callbacks receive
 //! a cursor and may decode each member with a different target type.
-use crate::{DeserializerExt, Error, Deserialize, Deserializer, Kind, Optional};
+use crate::{Error, Deserialize, Deserializer, Kind, Optional};
 
 pub trait Visitor<T> {
     fn visit_unit(&mut self) -> Result<T, Error> { Err(Error::TypeMismatch) }
@@ -16,7 +16,7 @@ pub trait Visitor<T> {
 }
 
 #[derive(Drop)]
-pub struct SeqAccess<'a, D> { input: &'a D, at: usize }
+pub struct SeqAccess<'a, D> { input: &'a D, at: usize, pos: usize }
 
 impl<'a, D: Deserializer> SeqAccess<'a, D> {
     pub fn size_hint(&self) -> usize {
@@ -26,14 +26,17 @@ impl<'a, D: Deserializer> SeqAccess<'a, D> {
 
     pub fn next_element<T: Deserialize>(&mut self) -> Result<Optional<T>, Error> {
         if self.at >= self.input.len() { return Ok(Optional::None); }
-        let it = match self.input.element(self.at) { Ok(v) => v, Err(e) => return Err(e) };
+        let mut pos = self.pos;
+        let value = match self.input.next_item(&mut pos) { Ok(v) => v, Err(e) => return Err(e) };
+        let it = match T::deserialize(&value) { Ok(v) => v, Err(e) => return Err(e) };
+        self.pos = pos;
         self.at += 1;
         Ok(Optional::Some(it))
     }
 }
 
 #[derive(Drop)]
-pub struct MapAccess<'a, D> { input: &'a D, at: usize }
+pub struct MapAccess<'a, D> { input: &'a D, at: usize, pos: usize }
 
 impl<'a, D: Deserializer> MapAccess<'a, D> {
     pub fn size_hint(&self) -> usize {
@@ -43,9 +46,11 @@ impl<'a, D: Deserializer> MapAccess<'a, D> {
 
     pub fn next_entry<K: Deserialize, V: Deserialize>(&mut self) -> Result<Optional<(K, V)>, Error> {
         if self.at >= self.input.len() { return Ok(Optional::None); }
-        let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
+        let mut pos = self.pos;
+        let pair = match self.input.next_pair(&mut pos) { Ok(v) => v, Err(e) => return Err(e) };
         let k = match K::deserialize(&pair.0) { Ok(v) => v, Err(e) => return Err(e) };
         let v = match V::deserialize(&pair.1) { Ok(v) => v, Err(e) => return Err(e) };
+        self.pos = pos;
         self.at += 1;
         Ok(Optional::Some((k, v)))
     }
@@ -61,11 +66,11 @@ pub(crate) fn dispatch<'a, D: Deserializer + 'a, T, V: Visitor<T>>(input: &'a D,
         Kind::Number => visitor.visit_number(input),
         Kind::String => visitor.visit_str(input),
         Kind::Array => {
-            let mut seq = SeqAccess { input, at: 0 };
+            let mut seq = SeqAccess { input, at: 0, pos: 0 };
             visitor.visit_seq(&mut seq)
         }
         Kind::Object => {
-            let mut map = MapAccess { input, at: 0 };
+            let mut map = MapAccess { input, at: 0, pos: 0 };
             visitor.visit_map(&mut map)
         }
         Kind::End => Err(Error::Unbalanced),

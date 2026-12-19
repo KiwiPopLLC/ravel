@@ -1,0 +1,171 @@
+#![dialect(Rust)]
+//! Owned fields retain no references to the decoder or its input.
+use crate::{Deserialize, Deserializer, Document, Error, Kind, Map, Optional, Sequence,
+    Serialize, Serializer, Text, ValueRef, utf8_error};
+
+impl Default for Text {
+    fn default() -> Self { Text { bytes: [0u8; 128], len: 0 } }
+}
+
+impl PartialEq for Text {
+    fn eq(&self, other: &Self) -> bool { self.same(other) }
+}
+
+impl<T> Default for Optional<T> {
+    fn default() -> Self { Optional::None }
+}
+
+impl<T, const N: usize> Default for Sequence<T, N> {
+    fn default() -> Self { Self::new() }
+}
+
+impl<T, const N: usize> Default for Map<T, N> {
+    fn default() -> Self { Self::new() }
+}
+
+#[derive(Clone, Copy)]
+pub struct StringBuf<const N: usize> {
+    data: [u8; N],
+    len: usize,
+}
+
+impl<const N: usize> Default for StringBuf<N> {
+    fn default() -> Self { StringBuf { data: [0u8; N], len: 0 } }
+}
+
+impl<const N: usize> StringBuf<N> {
+    pub fn from_bytes<const M: usize>(data: &[u8; M], len: usize) -> Result<Self, Error> {
+        if len > M || len > N { return Err(Error::Capacity); }
+        let at = utf8_error(data, len);
+        if at != len { return Err(Error::InvalidUtf8(at)); }
+        let mut out = Self::default();
+        while out.len < len {
+            out.data[out.len] = data[out.len];
+            out.len += 1;
+        }
+        Ok(out)
+    }
+    pub fn len(&self) -> usize { self.len }
+    pub fn bytes(&self) -> &[u8; N] { &self.data }
+}
+
+impl<const N: usize> PartialEq for StringBuf<N> {
+    fn eq(&self, other: &Self) -> bool { self.len == other.len && self.data == other.data }
+}
+
+impl<const N: usize> Serialize for StringBuf<N> {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        s.serialize_str(&self.data, self.len)
+    }
+}
+
+impl<const N: usize> Deserialize for StringBuf<N> {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        match input.kind() { Kind::String => {}, _ => return Err(Error::TypeMismatch) }
+        let mut out = Self::default();
+        let n = match input.copy_to(&mut out.data) { Ok(n) => n, Err(e) => return Err(e) };
+        if n > N { return Err(Error::Capacity); }
+        let at = utf8_error(&out.data, n);
+        if at != n { return Err(Error::InvalidUtf8(at)); }
+        out.len = n;
+        Ok(out)
+    }
+}
+
+/// An independent subtree. Default represents null even at zero capacity.
+pub struct OwnedValue<const E: usize, const B: usize> {
+    doc: Document<E, B>,
+}
+
+impl<const E: usize, const B: usize> Default for OwnedValue<E, B> {
+    fn default() -> Self {
+        let mut doc = Document::new();
+        if E != 0 { let _ = doc.serialize_unit(); }
+        OwnedValue { doc }
+    }
+}
+
+impl<const E: usize, const B: usize> OwnedValue<E, B> {
+    pub fn root(&self) -> Result<ValueRef<'_, E, B>, Error> {
+        if E == 0 { return Err(Error::Capacity); }
+        self.doc.root()
+    }
+}
+
+impl<const E: usize, const B: usize> Deserialize for OwnedValue<E, B> {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        let mut doc = Document::new();
+        if let Err(e) = input.replay(&mut doc) { return Err(e); }
+        if !doc.complete() { return Err(Error::Unbalanced); }
+        Ok(OwnedValue { doc })
+    }
+}
+
+impl<const E: usize, const B: usize> Serialize for OwnedValue<E, B> {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        if E == 0 { return s.serialize_unit(); }
+        match self.root() { Ok(v) => v.serialize(s), Err(e) => Err(e) }
+    }
+}
+
+/// Insertion order is stable. Duplicates consume no additional capacity.
+pub struct Set<T, const N: usize> { values: Sequence<T, N> }
+
+impl<T, const N: usize> Default for Set<T, N> {
+    fn default() -> Self { Set { values: Sequence::new() } }
+}
+
+impl<T: PartialEq, const N: usize> Set<T, N> {
+    pub fn len(&self) -> usize { self.values.len() }
+    pub fn contains(&self, value: &T) -> bool {
+        let mut i = 0usize;
+        while i < self.len() {
+            if let Ok(v) = self.values.get(i) {
+                if v.eq(value) { return true; }
+            }
+            i += 1;
+        }
+        false
+    }
+    pub fn insert(&mut self, value: T) -> Result<bool, Error> {
+        if self.contains(&value) { return Ok(false); }
+        match self.values.push(value) { Ok(()) => Ok(true), Err(e) => Err(e) }
+    }
+}
+
+impl<T: Deserialize + PartialEq, const N: usize> Deserialize for Set<T, N> {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
+        let mut out = Self::default();
+        let mut pos = 0usize;
+        let mut i = 0usize;
+        while i < input.len() {
+            let value = match input.next_item(&mut pos) { Ok(v) => v, Err(e) => return Err(e) };
+            let item = match T::deserialize(&value) { Ok(v) => v, Err(e) => return Err(e) };
+            if let Err(e) = out.insert(item) { return Err(e); }
+            i += 1;
+        }
+        Ok(out)
+    }
+}
+
+impl<T: Serialize, const N: usize> Serialize for Set<T, N> {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        self.values.serialize(s)
+    }
+}
+
+/// Use bounded scratch for borrowed literals and computed keys. Larger
+/// values can be serialized directly from StringBuf<N>.
+impl<'a> Serialize for &'a str {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        let mut bytes = [0u8; 256];
+        if self.len() > 256 { return Err(Error::Capacity); }
+        let mut i = 0usize;
+        while i < self.len() {
+            bytes[i] = self.as_bytes()[i];
+            i += 1;
+        }
+        s.serialize_str(&bytes, self.len())
+    }
+}

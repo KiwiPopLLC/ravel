@@ -19,7 +19,33 @@ struct Item { id: u64, state: State }
 
 Field order determines write order. On read, fields are selected by name, unknown fields are ignored, and a required missing field or ambiguous name is an error. Unit variants use their names as strings. A single-payload variant such as `Count(3)` maps to a one-entry object like `{"Count":3}`. A named variant such as `Opened { id: Id(42), active: true }` maps to `{"Opened":{"id":42,"active":true}}`. A single-field tuple struct such as `struct Id(u32);` uses the inner value's representation. Unrecognized tags return `Error::UnknownVariant`. Encoded names may use up to 128 UTF-8 bytes.
 
-Use `record!` to define a struct with custom field mappings. These options are consumed by the enclosing macro.
+### Wire names, omitted fields and strict decoding
+
+Both ordinary derives and `record!` accept a single `#[ravel(...)]` group per named field and container. Put a container group after the derives. See the [parity tests](tests/parity.rt).
+
+```rattle
+#![dialect(Rust)]
+use ravel::{Deserialize, Serialize, Optional, Sequence, StringBuf, Text};
+
+#[derive(Serialize, Deserialize)]
+#[ravel(deny_unknown_fields, rename_all = "camelCase")]
+struct Grant {
+    #[ravel(alias = "client_id")]
+    client_id: Text,
+    #[ravel(default)]
+    redirect_uris: Sequence<StringBuf<256>, 4>,
+    #[ravel(skip_serializing_if = "Option::is_none")]
+    credential_config: Optional<Text>,
+}
+```
+
+- Missing `Optional<T>` and explicit null both decode to `Optional::None`. Wrong types and overflows still fail. Required fields use `Deserialize::missing`, which returns `MissingKey` unless overridden. Use `skip_serializing_if = "Option::is_none"` or `"Optional::is_none"` to omit a None key. A normal None writes null. No other predicates are supported.
+- A bare field `default` uses the field type's `Default`. A container `default` uses the corresponding fields of one `Self::default()`. Explicit field defaults take precedence. A standalone `skip` or `skip = expr` initializes locally in both APIs.
+- `rename_all` applies ASCII conversion to snake_case struct fields or PascalCase unit enum variants. Supported values are `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `SCREAMING-KEBAB-CASE`, `lowercase` and `UPPERCASE`. Field `rename` overrides the convention. One read-only `alias` may accompany it. Supplying the canonical name and its alias together fails with `DuplicateKey`. Use distinct names and aliases.
+- `deny_unknown_fields` rejects unknown keys. A key over 128 bytes returns `Capacity` in strict mode and is ignored otherwise. The decoder makes one pass over object entries and compares each key with the declared names. Stack storage for names and slots scales with the number of declared fields.
+- For field and index diagnostics call `document.decode_detailed()`. The innermost annotated error carries a `Problem` and its canonical field name or element index. Ordinary reads preserve the previous error variants.
+
+The original `record!` form remains available.
 
 ```rattle
 ravel::record! {
@@ -57,7 +83,10 @@ fn round_trip() -> Result<(i32, Optional<u8>), Error> {
 }
 ```
 
-- Built-in mappings include unit, booleans, signed and unsigned integers through 128 bits, finite `f32` and `f64`, UTF-8 `Text`, tuples of 1 through 16 elements, `Optional<T>`, externally tagged `Result<T, X>`, byte arrays, `Sequence<T, N>` and ordered `Map<T, N>` with unique `Text` keys. Both collections hold copyable values. Any fixed array of serializable elements can be written. To read arrays of other element types, use `Sequence`.
+- Built-in mappings include unit, booleans, signed and unsigned integers through 128 bits, finite `f32` and `f64`, UTF-8 `Text`, tuples of 1 through 16 elements, `Optional<T>`, externally tagged `Result<T, X>`, byte arrays, `Sequence<T, N>` and ordered `Map<T, N>` with unique `Text` keys. Sequences and maps can hold non-copyable droppable values. Use `Map::set` to update a key or `insert` to reject duplicates. `Set<T, N>` retains the first occurrence of each equal value in input order. Map and set membership use linear search. Arrays `[T; N]` decode exactly N elements, including nested arrays, and need temporary space for N optional elements.
+- `StringBuf<N>` stores up to N UTF-8 bytes. `bytes()` returns the entire storage, of which only `len()` bytes are valid. Borrowed `&str` output uses a 256-byte scratch buffer. `Text` remains 128 bytes.
+- `OwnedValue<E, B>` copies an arbitrary subtree, including exact number spelling, into independent document storage. Its default serializes as null. Reserve at least one event for `root()`. A custom decoder must implement `Deserializer::replay` to support owned dynamic fields.
+- `ValueRef::as_array()` and `as_object()` return forward cursors with `next_as` and `next_entry`. `lookup` distinguishes missing from null. `decode` reads a typed subtree. `validate_unique` checks all nested keys without recursion and takes quadratic time in the width of each object. Plain lookup rejects ambiguity only for the requested key. Custom decoders may override `next_item` and `next_pair` to avoid indexed traversal. Start each position at zero and use it only with the original container.
 - `deserialize_any` dispatches to `Visitor`. `SeqAccess::next_element` and `MapAccess::next_entry` return typed values until `Optional::None`. The visitor decides how many entries to consume.
 - Integer reads reject fractional or exponent tokens and check the target range. `serialize_number` accepts an exact decimal representation with optional fraction and exponent. It preserves every digit, including numbers outside the 64-bit range.
 

@@ -6,6 +6,10 @@ pub use record::Record;
 pub enum Error {
     TypeMismatch,
     UnknownVariant,
+    UnknownField(Text),
+    InvalidSchema,
+    AtField(Text, Problem),
+    AtIndex(usize, Problem),
     Number,
     Trailing,
     MissingKey,
@@ -17,6 +21,33 @@ pub enum Error {
     Duplicate(Text),
     Missing(Text),
     WrongType(Text),
+}
+
+/// Leaf failures that can be annotated without losing information.
+#[derive(Clone, Copy, Drop)]
+pub enum Problem { TypeMismatch, UnknownVariant, Number, MissingKey, DuplicateKey, Index, Capacity }
+
+impl Error {
+    pub fn at_field(self, key: Text) -> Error {
+        match self.problem() { Optional::Some(p) => Error::AtField(key, p), _ => self }
+    }
+
+    pub fn at_index(self, index: usize) -> Error {
+        match self.problem() { Optional::Some(p) => Error::AtIndex(index, p), _ => self }
+    }
+
+    fn problem(&self) -> Optional<Problem> {
+        Optional::Some(match self {
+            Error::TypeMismatch => Problem::TypeMismatch,
+            Error::UnknownVariant => Problem::UnknownVariant,
+            Error::Number => Problem::Number,
+            Error::MissingKey => Problem::MissingKey,
+            Error::DuplicateKey => Problem::DuplicateKey,
+            Error::Index => Problem::Index,
+            Error::Capacity => Problem::Capacity,
+            _ => return Optional::None,
+        })
+    }
 }
 
 /// Return the first offending byte, or len for a valid prefix. Truncated
@@ -202,5 +233,9 @@ pub use visit::{Visitor, SeqAccess, MapAccess};
 mod collections;
 pub use collections::{Sequence, Map};
 mod derive;
+mod fields;
+pub use fields::{Names, FieldSpec, Fields, read_fields};
+mod owned;
+pub use owned::{OwnedValue, StringBuf, Set};
 
 mod tuples;
