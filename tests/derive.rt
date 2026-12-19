@@ -8,6 +8,7 @@ pub struct App {
 
 
 pub fn test() -> u8 {
+    let mixed = partial(); if mixed != 0 { return mixed; }
     let code = variant_skips(); if code != 0 { return code; }
     let code = variant_options(); if code != 0 { return code; }
     let variants = named_variants(); if variants != 0 { return variants; }
@@ -201,7 +202,7 @@ ravel::record! {
         enabled: bool,
     }
 }
-#[derive(Serialize, Drop)]
+#[derive(Serialize, Deserialize, Drop)]
 struct Old { id: u8 }
 #[derive(Serialize, Drop)]
 struct Extra { id: u8, extra: bool }
@@ -387,4 +388,55 @@ fn variant_skips() -> u8 {
     match rejected { Err(ravel::Error::UnknownVariant) => {}, _ => return 249 }
     if let Err(_) = to_value(&Visibility::Public(5), &mut doc) { return 250; }
     match from_value(&doc) { Ok(Visibility::Public(5)) => 0, _ => 251 }
+}
+
+ravel::record! {
+    #[ravel(tag = "t")]
+    enum Partial {
+        Named { id: u8 },
+        #[ravel(skip_deserializing)]
+        #[ravel(untagged)]
+        Output(u8),
+        #[ravel(untagged)]
+        Small(u8),
+        #[ravel(untagged)]
+        Large(u32),
+        #[ravel(untagged)]
+        Pair(u8, bool),
+        #[ravel(untagged)]
+        Legacy { #[ravel(alias = "old")] id: u8 },
+    }
+}
+
+ravel::record! {
+    struct FlatLegacy {
+        #[ravel(flatten)]
+        request: Partial,
+        active: bool,
+    }
+}
+
+fn partial() -> u8 {
+    let mut doc = Document::<12, 64>::new();
+    if let Err(_) = to_value(&Partial::Named { id: 7 }, &mut doc) { return 1; }
+    let named: Result<Partial, ravel::Error> = from_value(&doc);
+    match named { Ok(Partial::Named { id: 7 }) => {}, _ => return 2 }
+    if let Err(_) = to_value(&Partial::Output(7), &mut doc) { return 3; }
+    let first: Result<Partial, ravel::Error> = from_value(&doc);
+    match first { Ok(Partial::Small(7)) => {}, _ => return 4 }
+    if let Err(_) = to_value(&Partial::Large(256), &mut doc) { return 5; }
+    let next: Result<Partial, ravel::Error> = from_value(&doc);
+    match next { Ok(Partial::Large(256)) => {}, _ => return 6 }
+    if let Err(_) = to_value(&Partial::Pair(3, true), &mut doc) { return 7; }
+    let pair: Result<Partial, ravel::Error> = from_value(&doc);
+    match pair { Ok(Partial::Pair(3, true)) => {}, _ => return 8 }
+    let flat = FlatLegacy { request: Partial::Legacy { id: 8 }, active: true };
+    if let Err(_) = to_value(&flat, &mut doc) { return 9; }
+    let old: Result<Old, ravel::Error> = from_value(&doc);
+    match old { Ok(Old { id: 8 }) => {}, _ => return 10 }
+    let legacy: Result<Partial, ravel::Error> = from_value(&doc);
+    match legacy { Ok(Partial::Legacy { id: 8 }) => {}, _ => return 11 }
+    if let Err(_) = to_value(&false, &mut doc) { return 12; }
+    let bad: Result<Partial, ravel::Error> = from_value(&doc);
+    match bad { Err(ravel::Error::UnknownVariant) => 0, _ => 13 }
 }

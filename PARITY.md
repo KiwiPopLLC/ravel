@@ -15,6 +15,11 @@ attributes. The JSON adapter exercises the same traits on wire input.
 The Raxum path adapter also checks the declared tuple struct width
 before accessing any capture.
 
+Trailing untagged variants follow Serde's [mixed enum tests](https://github.com/serde-rs/serde/blob/0233d417233589e5429d6235cacdb93d738d543a/test_suite/tests/test_annotations.rs#L1611).
+The [document tests](tests/derive.rt) check precedence, skipped reads,
+overlapping numbers and flattened output. Recursive boxed payloads from
+the upstream example remain outside the bounded model.
+
 The optional [path-aware decoder](tests/path.rt) follows the field and
 index notation used by [serde_path_to_error](https://github.com/dtolnay/path-to-error).
 It captures up to 128 bytes of display text. Custom seeds, tagged

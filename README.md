@@ -425,6 +425,33 @@ decoder can try the next variant. The attribute syntax is more limited
 than Serde's. Use one option per attribute in the order shown, with
 field renames before field aliases.
 
+### Mixing tagged variants with untagged fallbacks
+
+Put `#[ravel(untagged)]` last among the variant's attributes and group
+all such variants at the end. This works with external, internal and
+adjacent tags.
+
+```rust
+ravel::record! {
+    #[ravel(tag = "t", content = "c")]
+    enum Message {
+        Known(u8),
+        #[ravel(untagged)]
+        Legacy { c: bool },
+        #[ravel(untagged)]
+        Raw(u8),
+    }
+}
+```
+
+The decoder tries the tagged representation first. A missing tag, unknown
+tag or invalid payload lets each fallback try the original input in order.
+For example, `{"t":"Known","c":true}` decodes as `Legacy { c: true }`
+and writes back as `{"c":true}`. A bare number selects `Raw`. Serialization
+uses the selected variant directly. When every attempt fails, the decoder
+returns `Error::UnknownVariant`. The macro rejects a tagged variant after
+a fallback.
+
 ### Directional names and skipped variants
 
 A variant can have different names on input and output. Put the rename
