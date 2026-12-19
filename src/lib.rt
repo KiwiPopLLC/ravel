@@ -1,4 +1,5 @@
 //! Trait-based serialization, value views and a bounded object adapter.
+mod display;
 mod record;
 mod character;
 pub use record::Record;

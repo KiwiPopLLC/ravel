@@ -1,6 +1,7 @@
 //! Each value contributes one scalar or one balanced compound to a serializer.
 use crate::{Error, Text, Document};
 use crate::number::decimal;
+pub use crate::display::{Display, Formatter};
 
 /// Minimal pull iterator for bootstrap cores without IntoIterator.
 pub trait Iterator {
@@ -35,6 +36,10 @@ pub trait Serializer {
     fn serialize_seq(&mut self) -> Result<(), Error>;
     fn serialize_map(&mut self) -> Result<(), Error>;
     fn end(&mut self) -> Result<(), Error>;
+
+    fn collect_str<T: Display>(&mut self, value: &T) -> Result<(), Error> {
+        crate::display::collect(self, value)
+    }
 
     fn collect_seq<I: Iterator + Drop>(&mut self, mut iter: I) -> Result<(), Error>
         where I::Item: Serialize + Drop {
@@ -165,6 +170,26 @@ pub trait Serializer {
     ) -> Result<(), Error> {
         if let Err(e) = self.serialize_map() { return Err(e); }
         if let Err(e) = self.serialize_field(variant, value) { return Err(e); }
+        self.end()
+    }
+
+    fn serialize_tuple_variant<const N: usize>(&mut self, tag: &[u8; N], len: usize) -> Result<(), Error> {
+        if len > N { return Err(Error::Index); }
+        if let Err(e) = self.serialize_map() { return Err(e); }
+        if let Err(e) = self.serialize_str(tag, len) { return Err(e); }
+        self.serialize_tuple()
+    }
+
+    fn serialize_struct_variant<const N: usize>(&mut self, tag: &[u8; N], len: usize) -> Result<(), Error> {
+        if len > N { return Err(Error::Index); }
+        if let Err(e) = self.serialize_map() { return Err(e); }
+        if let Err(e) = self.serialize_str(tag, len) { return Err(e); }
+        self.serialize_struct()
+    }
+
+    /// Finish both the variant body and its enclosing single-entry map.
+    fn end_variant(&mut self) -> Result<(), Error> {
+        if let Err(e) = self.end() { return Err(e); }
         self.end()
     }
 

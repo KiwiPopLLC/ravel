@@ -423,3 +423,21 @@ less than capacity. Read only the first `len()` bytes of `as_bytes()`.
 The byte visitor hooks receive a borrowed input view and use `copy_to`
 for caller-owned storage. This differs from Serde's owned Vec handoff.
 A value longer than N returns `Error::Capacity`.
+
+### Custom display and externally tagged variants
+
+`Serializer::collect_str(&value)` invokes `ravel::ser::Display::fmt`
+once. Write valid UTF-8 fragments with `Formatter::write_str(bytes, len)`
+and compose integers, bools, chars, Text and custom Display values with
+`Formatter::write(&value)`. The formatter buffers at most 4096 UTF-8 bytes
+and calls `serialize_str` only after successful formatting. Propagate
+each write failure. The destination handles escaping. This bootstrap
+trait covers a subset of Rust's Display implementations.
+
+Derived externally tagged tuple and named-field variants call
+`serialize_tuple_variant(tag, len)` or `serialize_struct_variant(tag, len)`.
+Here len is the tag's byte length. Emit elements or fields, then call
+`end_variant()` once. The default closes both the body and the outer
+map. A serializer using a different representation can override these
+hooks together. Ravel uses a single mutable serializer and omits Serde's
+enum name, numeric variant index and length hints.

@@ -462,12 +462,9 @@ macro_rules! record {
     (@tuple_write $rule:tt $v:ident, $out:ident, $name:ident, $variant:ident [$($binding:ident: $ty:ty,)+]) => {
         if let $name::$variant($($binding),+) = $v {
             let tag = $crate::record!(@variant_key $rule $variant);
-            if let Err(e) = $out.serialize_map() { return Err(e); }
-            if let Err(e) = $out.serialize_str(&tag.0, tag.1) { return Err(e); }
-            if let Err(e) = $out.serialize_tuple() { return Err(e); }
+            if let Err(e) = $out.serialize_tuple_variant(&tag.0, tag.1) { return Err(e); }
             $(if let Err(err) = $out.serialize_element($binding) { return Err(err); })+
-            if let Err(e) = $out.end() { return Err(e); }
-            return $out.end();
+            return $out.end_variant();
         }
     };
     (@tuple_read $input:ident, $name:ident, $variant:ident [$($binding:ident: $ty:ty,)+]) => {{
@@ -500,16 +497,13 @@ macro_rules! record {
     (@variant_write $rule:tt $fields:tt $v:ident, $out:ident, $name:ident, $variant:ident { $($key:tt $field:ident: $ty:ty),* }) => {
         if let $name::$variant { $($field,)* } = $v {
             let tag = $crate::record!(@variant_key $rule $variant);
-            if let Err(e) = $out.serialize_map() { return Err(e); }
-            if let Err(e) = $out.serialize_str(&tag.0, tag.1) { return Err(e); }
-            if let Err(e) = $out.serialize_struct() { return Err(e); }
+            if let Err(e) = $out.serialize_struct_variant(&tag.0, tag.1) { return Err(e); }
             $(
                 let key = $crate::record!(@field_key $fields $key $field);
                 if let Err(e) = $out.serialize_str(&key.0, key.1) { return Err(e); }
                 if let Err(e) = $out.serialize_element($field) { return Err(e); }
             )*
-            if let Err(e) = $out.end() { return Err(e); }
-            return $out.end();
+            return $out.end_variant();
         }
     };
     (@variant_read $fields:tt $input:ident, $name:ident, $variant:ident) => {

@@ -34,6 +34,7 @@ impl Iterator for Pairs {
 }
 
 pub fn run() -> u8 {
+    let code = display(); if code != 0 { return code; }
     let mut doc = Document::<16, 64>::new();
     let mut range = Range { next_value: 0, end: 3 };
     if let Err(_) = doc.collect_seq(&mut range) { return 1; }
@@ -65,5 +66,36 @@ pub fn run() -> u8 {
     let mut too_many = Range { next_value: 0, end: 20 };
     match small.collect_seq(&mut too_many) { Err(Error::Capacity) => {}, _ => return 19 }
     if too_many.next_value > 2 { return 20; }
+    0
+}
+
+#[derive(Drop)]
+struct Chunk { mode: u8 }
+impl ravel::ser::Display for Chunk {
+    fn fmt(&self, f: &mut ravel::ser::Formatter) -> Result<(), Error> {
+        if self.mode == 0 { return f.write_str(&[255u8], 1); }
+        if let Err(e) = f.write_str(&[97u8; 4096], 4096) { return Err(e); }
+        if self.mode == 1 { return f.write(&true); }
+        Ok(())
+    }
+}
+
+fn display() -> u8 {
+    let mut doc = Document::<8, 4096>::new();
+    match doc.collect_str(&Chunk { mode: 0 }) { Err(Error::InvalidUtf8(0)) => {}, _ => return 70 }
+    match doc.collect_str(&Chunk { mode: 1 }) { Err(Error::Capacity) => {}, _ => return 71 }
+    if let Err(_) = doc.collect_str(&Chunk { mode: 2 }) { return 72; }
+    if !doc.complete() { return 73; }
+    doc.clear();
+    match doc.serialize_tuple_variant(b"T", 2) { Err(Error::Index) => {}, _ => return 74 }
+    if let Err(_) = doc.serialize_struct_variant(b"V", 1) { return 75; }
+    if let Err(_) = doc.serialize_field(b"ok", &true) { return 76; }
+    if let Err(_) = doc.end_variant() { return 77; }
+    if !doc.complete() { return 78; }
+    doc.clear();
+    if let Err(_) = doc.serialize_tuple_variant(b"T", 1) { return 79; }
+    if let Err(_) = doc.collect_str(&-23i64) { return 80; }
+    if let Err(_) = doc.end_variant() { return 81; }
+    if !doc.complete() { return 82; }
     0
 }
