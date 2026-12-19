@@ -387,3 +387,71 @@ impl<'a, const E: usize, const B: usize> Entries<'a, E, B> {
         match self.children.next() { Ok(value) => Ok((key, value)), Err(e) => Err(e) }
     }
 }
+
+impl<const E: usize, const B: usize> Document<E, B> {
+    fn key_before(&self, a: usize, b: usize) -> bool {
+        let x = self.nodes[a];
+        let y = self.nodes[b];
+        let mut i = 0usize;
+        while i < x.len && i < y.len {
+            let left = self.bytes[x.start + i];
+            let right = self.bytes[y.start + i];
+            if left != right { return left < right; }
+            i += 1;
+        }
+        x.len < y.len
+    }
+
+    fn reverse_nodes(&mut self, mut lo: usize, mut hi: usize) {
+        while lo < hi {
+            hi -= 1;
+            let tmp = self.nodes[lo];
+            self.nodes[lo] = self.nodes[hi];
+            self.nodes[hi] = tmp;
+            lo += 1;
+        }
+    }
+
+    /// Rotate two adjacent runs of complete members. Store subtree lengths
+    /// temporarily so each moved node can recover its new absolute end.
+    fn rotate(&mut self, start: usize, mid: usize, end: usize) {
+        let mut i = start;
+        while i < end { self.nodes[i].after -= i; i += 1; }
+        self.reverse_nodes(start, mid);
+        self.reverse_nodes(mid, end);
+        self.reverse_nodes(start, end);
+        i = start;
+        while i < end { self.nodes[i].after += i; i += 1; }
+    }
+
+    /// Stable UTF-8 key order. Arrays and repeated equal keys retain their
+    /// order. Uses constant extra storage and never recurses on input.
+    pub fn sort_all_objects(&mut self) -> Result<(), Error> {
+        if !self.complete() { return Err(Error::Unbalanced); }
+        let mut parent = E;
+        let mut i = 0usize;
+        while i < self.count {
+            let node = self.nodes[i];
+            if let Kind::Object = node.kind {
+                let mut key = i + 1;
+                while key < node.after - 1 {
+                    let end = self.nodes[key + 1].after;
+                    let mut dest = i + 1;
+                    while dest < key && !self.key_before(key, dest) {
+                        dest = self.nodes[dest + 1].after;
+                    }
+                    if dest < key { self.rotate(dest, key, end); }
+                    key = end;
+                }
+            }
+            // Rebuild parent links in preorder after moving entire subtrees.
+            match node.kind {
+                Kind::Array | Kind::Object => { self.nodes[i].start = parent; parent = i; }
+                Kind::End => { self.nodes[i].start = parent; parent = self.nodes[parent].start; }
+                _ => {},
+            }
+            i += 1;
+        }
+        Ok(())
+    }
+}

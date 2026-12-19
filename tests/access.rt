@@ -52,6 +52,7 @@ impl Visitor<i32> for Total {
 
 pub fn test() -> u8 {
     let mut doc = Document::<8, 32>::new();
+    if let Ok(_) = doc.sort_all_objects() { return 235; }
     let mut sum = Total {};
     if let Err(_) = doc.serialize_map() { return 60; }
     match doc.serialize_unit() { Err(Error::TypeMismatch) => {}, _ => return 61 }
@@ -61,6 +62,7 @@ pub fn test() -> u8 {
     if let Err(_) = doc.serialize_i64(-12) { return 65; }
     if let Err(_) = doc.end() { return 66; }
     match doc.serialize_unit() { Err(Error::Trailing) => {}, _ => return 67 }
+    if let Err(_) = doc.sort_all_objects() { return 236; }
     let root = match doc.root() { Ok(v) => v, Err(_) => return 68 };
     match root.get(b"a", 1) { Err(Error::DuplicateKey) => {}, _ => return 69 }
     let n: i32 = match root.deserialize_any(&mut sum) { Ok(v) => v, Err(_) => return 70 };
