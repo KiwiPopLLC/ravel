@@ -1,6 +1,6 @@
 # Ravel
 
-A format-independent serialization library for [Rattle](https://github.com/anthropics/rattle), inspired by [Serde’s data model](https://serde.rs/data-model.html). Ravel owns no runtime, allocator or I/O. [Ravel JSON](https://github.com/KiwiPopLLC/ravel-json) is one format adapter.
+A format-independent serialization library for [Rattle](https://github.com/anthropics/rattle), inspired by [Serde’s data model](https://serde.rs/data-model.html). The bounded APIs require no runtime, allocator or I/O. [Ravel JSON](https://github.com/KiwiPopLLC/ravel-json) is one format adapter.
 
 ## Derive both directions
 
@@ -18,6 +18,25 @@ struct Item { id: u64, state: State }
 ```
 
 Field order determines write order. On read, fields are selected by name, unknown fields are ignored, and a required missing field or ambiguous name is an error. Unit variants use their names as strings. A single-payload variant such as `Count(3)` maps to a one-entry object like `{"Count":3}`. A named variant such as `Opened { id: Id(42), active: true }` maps to `{"Opened":{"id":42,"active":true}}`. A single-field tuple struct such as `struct Id(u32);` uses the inner value's representation. Unrecognized tags return `Error::UnknownVariant`. Encoded names may use up to 128 UTF-8 bytes.
+
+### Additional derive shapes
+
+Use one representation per enum. See [the shape tests](tests/shapes.rt).
+
+- `#[ravel(tag = "kind")]` supports unit and named variants. A variant
+  `Move { x: 1 }` becomes `{"kind":"Move","x":1}`.
+- `#[ravel(tag = "type", content = "data")]` supports newtype variants.
+  `Count(3)` becomes `{"type":"Count","data":3}`.
+- `#[ravel(untagged)]` supports newtype variants. The first variant that
+  decodes the input wins. If none match, decoding returns `UnknownVariant`.
+- An enum consisting of two-field tuple variants uses external tags and
+  a pair as the payload, for example `{"Point":[1,2]}`.
+
+Use `#[ravel(flatten)]` alone on a concrete named struct field to write
+its fields directly into the parent. The nested decoder sees the whole
+object. Choose disjoint wire names and aliases. Both structs must tolerate
+unknown fields. Strict parents return `InvalidSchema`. Maps that collect
+all remaining keys are unsupported.
 
 ### Wire names, omitted fields and strict decoding
 
@@ -62,7 +81,7 @@ ravel::record! {
 }
 ```
 
-A default is evaluated only for a missing key. It never hides invalid input. A skipped field is omitted when serializing and initialized from the expression when reading, even if the input supplied a value. Use distinct wire names. For variants with multiple unnamed fields or custom validation, write the traits directly. Derived code needs `core::stringify!`, string length and byte access. The pinned standard core supplies them.
+A default is evaluated only for a missing key. It never hides invalid input. A skipped field is omitted when serializing and initialized from the expression when reading, even if the input supplied a value. Use distinct wire names. For other tuple variant shapes or custom validation, write the traits directly. Derived code needs `core::stringify!`, string length and byte access. The pinned standard core supplies them.
 
 ## Serialize and deserialize
 
@@ -83,6 +102,11 @@ fn round_trip() -> Result<(i32, Optional<u8>), Error> {
 }
 ```
 
+- `Growable<T>` is an optional owned sequence backed by host page mappings.
+  It allocates on first push, doubles storage as needed, and drops every
+  element before releasing storage. Use `get`, `get_mut`, `push` and `len`.
+  Mapping failure or alignment above 4096 bytes returns `Capacity`.
+  A document used to serialize or decode the sequence still has its own limits.
 - Built-in mappings include unit, booleans, signed and unsigned integers through 128 bits, finite `f32` and `f64`, UTF-8 `Text`, tuples of 1 through 16 elements, `Optional<T>`, externally tagged `Result<T, X>`, byte arrays, `Sequence<T, N>` and ordered `Map<T, N>` with unique `Text` keys. Sequences and maps can hold non-copyable droppable values. Use `Map::set` to update a key or `insert` to reject duplicates. `Set<T, N>` retains the first occurrence of each equal value in input order. Map and set membership use linear search. Arrays `[T; N]` decode exactly N elements, including nested arrays, and need temporary space for N optional elements.
 - `StringBuf<N>` stores up to N UTF-8 bytes. `bytes()` returns the entire storage, of which only `len()` bytes are valid. Borrowed `&str` output uses a 256-byte scratch buffer. `Text` remains 128 bytes.
 - `OwnedValue<E, B>` copies an arbitrary subtree, including exact number spelling, into independent document storage. Its default serializes as null. Reserve at least one event for `root()`. A custom decoder must implement `Deserializer::replay` to support owned dynamic fields.

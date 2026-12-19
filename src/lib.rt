@@ -224,7 +224,7 @@ mod ser;
 mod de;
 pub use number::{number_end, Decimal};
 pub use data::{Document, Kind, ValueRef, Children};
-pub use ser::{Serialize, SerializerExt, Serializer, Optional, to_value};
+pub use ser::{SerializeFields, Serialize, SerializerExt, Serializer, Optional, to_value};
 pub use de::{Deserialize, DeserializerExt, Deserializer, from_value};
 
 mod integers;
@@ -239,3 +239,6 @@ mod owned;
 pub use owned::{OwnedValue, StringBuf, Set};
 
 mod tuples;
+
+mod growing;
+pub use growing::Growable;

@@ -160,3 +160,8 @@ impl<T: Serialize, X: Serialize> Serialize for Result<T, X> {
         }
     }
 }
+
+/// Named fields without the surrounding map delimiters, for flatten.
+pub trait SerializeFields {
+    fn serialize_fields<S: Serializer>(&self, out: &mut S) -> Result<(), Error>;
+}
