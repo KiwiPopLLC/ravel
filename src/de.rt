@@ -31,6 +31,9 @@ pub trait DeserializeSeed {
 }
 
 pub trait Deserializer: Drop {
+    /// Decode a child through this hook to preserve its location in tracked reads.
+    fn deserialize_value<T: Deserialize>(&self) -> Result<T, Error> { T::deserialize(self) }
+
     fn is_human_readable(&self) -> bool { true }
     fn kind(&self) -> Kind;
     fn len(&self) -> usize;
@@ -209,14 +212,14 @@ pub trait Deserializer: Drop {
 
     fn field<const N: usize, T: Deserialize>(&self, key: &[u8; N]) -> Result<T, Error> {
         match self.get(key, N) {
-            Ok(v) => T::deserialize(&v),
+            Ok(v) => v.deserialize_value::<T>(),
             Err(e) => Err(e),
         }
     }
 
     fn element<T: Deserialize>(&self, index: usize) -> Result<T, Error> {
         match self.get_index(index) {
-            Ok(v) => T::deserialize(&v),
+            Ok(v) => v.deserialize_value::<T>(),
             Err(e) => Err(e),
         }
     }

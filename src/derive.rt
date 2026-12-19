@@ -372,7 +372,7 @@ macro_rules! record {
     };
     (@adj_read $fields:tt $payload:ident, $name:ident, $variant:ident ([] $ty:ty)) => {{
         let decoded = match $payload {
-            Ok(v) => <$ty as $crate::Deserialize>::deserialize(&v),
+            Ok(v) => $crate::Deserializer::deserialize_value::<$ty>(&v),
             Err($crate::Error::MissingKey) => <$ty as $crate::Deserialize>::missing_field(),
             Err(e) => return Err(e),
         };
@@ -645,7 +645,7 @@ macro_rules! record {
     };
     (@variant_read $fields:tt $input:ident, $name:ident, $variant:ident ([] $ty:ty)) => {{
         let pair = match $input.get_entry(0) { Ok(v) => v, Err(e) => return Err(e) };
-        return match <$ty as $crate::Deserialize>::deserialize(&pair.1) {
+        return match $crate::Deserializer::deserialize_value::<$ty>(&pair.1) {
             Ok(value) => Ok($name::$variant(value)), Err(e) => Err(e),
         };
     }};
@@ -740,7 +740,7 @@ macro_rules! record {
     };
     (@enum_read $fields:tt $key:tt [$($old:literal)*] $input:ident, $field:ident: $ty:ty; $(default = $init:expr)?) => {
         match $crate::record!(@find $input, $crate::record!(@enum_field $fields $key $field), [$($old),*]) {
-            Ok(item) => <$ty as $crate::Deserialize>::deserialize(&item),
+            Ok(item) => $crate::Deserializer::deserialize_value::<$ty>(&item),
             Err($crate::Error::MissingKey) => $crate::record!(@enum_absent $ty $(, $init)?),
             Err(e) => Err(e),
         }
@@ -1004,7 +1004,7 @@ macro_rules! record {
     (@lookup $input:ident, $ty:ty, $name:expr, [$($alias:literal),*] $(, $init:expr)?) => {{
         let found = $crate::record!(@find $input, $name, [$($alias),*]);
         match found {
-            Ok(item) => match <$ty as $crate::Deserialize>::deserialize(&item) {
+            Ok(item) => match $crate::Deserializer::deserialize_value::<$ty>(&item) {
                 Ok(value) => value,
                 Err(e) => return Err(e),
             }

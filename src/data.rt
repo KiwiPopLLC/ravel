@@ -570,3 +570,6 @@ impl<'a, const E: usize, const B: usize> Slot<'a, E, B> {
         match self.replace(&value) { Ok(()) => Ok(prior), Err(e) => Err(e) }
     }
 }
+
+mod path;
+pub use path::{from_value_with_path, PathError, Path};

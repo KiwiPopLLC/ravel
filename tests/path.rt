@@ -1,0 +1,42 @@
+use ravel::{Document, Serializer, Deserialize, Error, PathError, from_value_with_path};
+
+#[derive(Deserialize, Copy)]
+struct Pair { values: (u8, bool) }
+
+pub fn run() -> u8 {
+    let long = overflow(); if long != 0 { return long; }
+    let mut doc = Document::<12, 16>::new();
+    if let Err(_) = doc.serialize_map() { return 31; }
+    if let Err(_) = doc.serialize_field(b"values", &(1u8, 7u8)) { return 32; }
+    if let Err(_) = doc.end() { return 33; }
+    let r: Result<Pair, PathError> = from_value_with_path(&doc);
+    let e = match r { Err(e) => e, _ => return 34 };
+    if e.path.len() != 9 || e.start_token() != 4 || e.end_token() != 4 { return 35; }
+    let mut i = 0usize;
+    while i < 9 {
+        if e.path.as_bytes()[i] != b"values[1]"[i] { return 36; }
+        i += 1;
+    }
+    match e.into_inner() { Error::TypeMismatch => {}, _ => return 37 }
+    doc.clear();
+    if let Err(_) = doc.serialize_map() { return 38; }
+    if let Err(_) = doc.serialize_field(b"values", &(1u8, true)) { return 39; }
+    if let Err(_) = doc.end() { return 40; }
+    let ok: Result<Pair, PathError> = from_value_with_path(&doc);
+    match ok { Ok(pair) => if !pair.values.1 { return 41; }, _ => return 42 }
+    0
+}
+
+fn overflow() -> u8 {
+    let mut doc = Document::<12, 160>::new();
+    if let Err(_) = doc.serialize_map() { return 43; }
+    if let Err(_) = doc.serialize_str(&[97u8; 128], 128) { return 44; }
+    if let Err(_) = doc.serialize_seq() { return 45; }
+    if let Err(_) = doc.serialize_bool(true) { return 46; }
+    if let Err(_) = doc.end() { return 47; }
+    if let Err(_) = doc.end() { return 48; }
+    let r: Result<ravel::Map<(u8,), 1>, PathError> = from_value_with_path(&doc);
+    let e = match r { Err(e) => e, _ => return 49 };
+    if !e.path.is_truncated() || e.path.len() != 0 || e.start_token() != 3 { return 50; }
+    match e.into_inner() { Error::TypeMismatch => 0, _ => 51 }
+}

@@ -15,6 +15,12 @@ attributes. The JSON adapter exercises the same traits on wire input.
 The Raxum path adapter also checks the declared tuple struct width
 before accessing any capture.
 
+The optional [path-aware decoder](tests/path.rt) follows the field and
+index notation used by [serde_path_to_error](https://github.com/dtolnay/path-to-error).
+It captures up to 128 bytes of display text. Custom seeds, tagged
+payloads and speculative decoders can report an enclosing value or
+a previously attempted child.
+
 ## Remaining differences
 
 * Documents and collections have caller-selected capacities. Text and

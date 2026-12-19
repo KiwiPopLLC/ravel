@@ -190,11 +190,11 @@ impl<T: Deserialize + core::Copy, const N: usize> Deserialize for Map<T, N> {
         while i < input.len() {
             let pair = match input.get_entry(i) { Ok(v) => v, Err(e) => return Err(e) };
             i += 1;
-            let key = match Text::deserialize(&pair.0) { Ok(v) => v, Err(e) => return Err(e) };
+            let key = match pair.0.deserialize_value::<Text>() { Ok(v) => v, Err(e) => return Err(e) };
             match Owner::claims_field(&key) {
                 Ok(true) => continue, Ok(false) => {}, Err(e) => return Err(e),
             }
-            let value = match T::deserialize(&pair.1) { Ok(v) => v, Err(e) => return Err(e) };
+            let value = match pair.1.deserialize_value::<T>() { Ok(v) => v, Err(e) => return Err(e) };
             if let Err(e) = map.insert(key, value) { return Err(e); }
         }
         Ok(map)

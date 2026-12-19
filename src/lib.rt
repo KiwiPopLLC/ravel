@@ -205,3 +205,4 @@ pub use collections::{Sequence, Iter, Map, MapIter, ByteBuf};
 mod derive;
 
 mod tuples;
+pub use data::{from_value_with_path, PathError, Path};

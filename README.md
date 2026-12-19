@@ -551,3 +551,22 @@ Here len is the tag's byte length. Emit elements or fields, then call
 map. A serializer using a different representation can override these
 hooks together. Ravel uses a single mutable serializer and omits Serde's
 enum name, numeric variant index and length hints.
+
+### Locating a failed decode
+
+`from_value_with_path(&document)` returns the same typed result as
+`from_value` on success. On failure, `PathError::into_inner()` recovers
+the original error. Read `failure.path.as_bytes()` up to
+`failure.path.len()` for a diagnostic such as `rows[1].id`.
+A missing key points at its containing object. The root has an empty
+path. Paths longer than 128 bytes set `is_truncated()` and return no
+partial text. Keys can contain dots, brackets and control characters.
+Escape the diagnostic when logging it. Use a JSON pointer for lookup.
+
+For custom implementations, decode children through `field`, `element`
+or `child.deserialize_value::<T>()`. Direct calls to `T::deserialize`
+can bypass the child location. Each tracked read uses a synchronous
+cursor scoped to that call. On error it walks the document to the
+failed node, skipping unrelated subtrees. The inclusive token indices
+`start_token()` and `end_token()` count keys and closing markers.
+See [the tests](tests/path.rt) for direct and over-capacity paths.

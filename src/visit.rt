@@ -97,7 +97,7 @@ impl<'a, D: Deserializer> MapAccess<'a, D> {
         if self.pending { return Err(Error::Unbalanced); }
         if self.at == self.input.len() { return Ok(Optional::None); }
         let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
-        match K::deserialize(&pair.0) {
+        match pair.0.deserialize_value::<K>() {
             Ok(key) => { self.pending = true; Ok(Optional::Some(key)) }
             Err(e) => Err(e),
         }
@@ -106,7 +106,7 @@ impl<'a, D: Deserializer> MapAccess<'a, D> {
     pub fn next_value<V: Deserialize>(&mut self) -> Result<V, Error> {
         if !self.pending { return Err(Error::Unbalanced); }
         let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
-        match V::deserialize(&pair.1) {
+        match pair.1.deserialize_value::<V>() {
             Ok(value) => {
                 self.pending = false;
                 self.at += 1;
@@ -145,8 +145,8 @@ impl<'a, D: Deserializer> MapAccess<'a, D> {
         if self.pending { return Err(Error::Unbalanced); }
         if self.at == self.input.len() { return Ok(Optional::None); }
         let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
-        let k = match K::deserialize(&pair.0) { Ok(v) => v, Err(e) => return Err(e) };
-        let v = match V::deserialize(&pair.1) { Ok(v) => v, Err(e) => return Err(e) };
+        let k = match pair.0.deserialize_value::<K>() { Ok(v) => v, Err(e) => return Err(e) };
+        let v = match pair.1.deserialize_value::<V>() { Ok(v) => v, Err(e) => return Err(e) };
         self.at += 1;
         Ok(Optional::Some((k, v)))
     }
@@ -199,7 +199,7 @@ impl<'a, D: Deserializer> EnumAccess<'a, D> {
             };
         }
         let (key, value) = match self.input.get_entry(0) { Ok(pair) => pair, Err(e) => return Err(e) };
-        match T::deserialize(&key) {
+        match key.deserialize_value::<T>() {
             Ok(tag) => Ok((tag, VariantAccess { payload: core::Option::Some(value) })),
             Err(e) => Err(e),
         }
@@ -231,7 +231,7 @@ impl<D: Deserializer> VariantAccess<D> {
 
     pub fn newtype_variant<T: Deserialize>(self) -> Result<T, Error> {
         match self.payload {
-            core::Option::Some(value) => T::deserialize(&value),
+            core::Option::Some(value) => value.deserialize_value::<T>(),
             core::Option::None => Err(Error::TypeMismatch),
         }
     }
