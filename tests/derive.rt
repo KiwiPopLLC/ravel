@@ -8,6 +8,8 @@ pub struct App {
 
 
 pub fn test() -> u8 {
+    let rc = positional();
+    if rc != 0 { return rc; }
     let rc = options();
     if rc != 0 { return rc; }
     let mut doc = Document::<6, 32>::new();
@@ -77,4 +79,32 @@ fn options() -> u8 {
     if let Err(_) = to_value(&absent, &mut doc) { return 183; }
     let back: Settings = match from_value(&doc) { Ok(v) => v, _ => return 184 };
     match back.active { core::Option::None => 0, _ => 185 }
+}
+
+ravel::record! {
+    struct Coordinates {
+        #[ravel(alias = "horizontal", alias = "east")]
+        x: i32,
+        #[ravel(skip = 99)]
+        cache: u8,
+        #[ravel(rename = "vertical", alias = "north", default = -1)]
+        y: i32,
+    }
+}
+
+#[derive(Serialize, Drop)]
+struct Legacy { east: i32, north: i32 }
+
+fn positional() -> u8 {
+    let mut doc = Document::<16, 128>::new();
+    if let Err(_) = to_value(&Legacy { east: 5, north: 6 }, &mut doc) { return 191; }
+    let c: Coordinates = match from_value(&doc) { Ok(v) => v, _ => return 192 };
+    if c.x != 5 || c.y != 6 || c.cache != 99 { return 193; }
+    if let Err(_) = to_value(&[7i32], &mut doc) { return 194; }
+    let c: Coordinates = match from_value(&doc) { Ok(v) => v, _ => return 195 };
+    if c.x != 7 || c.y != -1 || c.cache != 99 { return 196; }
+    if let Err(_) = to_value(&(true, -3i32), &mut doc) { return 197; }
+    let app: App = match from_value(&doc) { Ok(v) => v, _ => return 198 };
+    if !app.active || app.number != -3 { return 199; }
+    0
 }

@@ -216,7 +216,18 @@ macro_rules! record {
     (@deserialize $name:ident $(<$($param:ident),+>)? $(($field:ident: $ty:ty) [$($option:tt)*])*) => {
         impl $(<$($param: $crate::Deserialize + Drop),+>)? $crate::Deserialize for $name $(<$($param),+>)? {
             fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
-                match input.kind() { $crate::Kind::Object => {}, _ => return Err($crate::Error::TypeMismatch) }
+                match input.kind() {
+                    $crate::Kind::Object => {},
+                    $crate::Kind::Array => {
+                        let mut index = 0usize;
+                        let record = $name {
+                            $($field: $crate::record!(@position input, index, $ty; $($option)*),)*
+                        };
+                        if index != input.len() { return Err($crate::Error::Index); }
+                        return Ok(record);
+                    }
+                    _ => return Err($crate::Error::TypeMismatch),
+                }
                 Ok($name {
                     $($field: $crate::record!(@read input, $field: $ty; $($option)*),)*
                 })
@@ -224,10 +235,33 @@ macro_rules! record {
         }
     };
 
+    // A missing sequence element requires an explicit default, even for Option.
+    (@position $input:ident, $index:ident, $ty:ty; skip = $init:expr) => { $init };
+    (@position $input:ident, $index:ident, $ty:ty; rename = $key:literal $(, $($rest:tt)*)?) => {
+        $crate::record!(@position $input, $index, $ty; $($($rest)*)?)
+    };
+    (@position $input:ident, $index:ident, $ty:ty; alias = $key:literal $(, $($rest:tt)*)?) => {
+        $crate::record!(@position $input, $index, $ty; $($($rest)*)?)
+    };
+    (@position $input:ident, $index:ident, $ty:ty; $(default = $init:expr)?) => {{
+        if $index < $input.len() {
+            let item = match $input.element::<$ty>($index) { Ok(v) => v, Err(e) => return Err(e) };
+            $index += 1;
+            item
+        } else {
+            $crate::record!(@absent $($init)?)
+        }
+    }};
+    (@absent) => { return Err($crate::Error::Index) };
+    (@absent $init:expr) => { $init };
+
     // A skipped field is initialized locally and needs neither trait.
     (@write $out:ident, $owner:ident, $field:ident; skip = $init:expr) => { () };
-    (@write $out:ident, $owner:ident, $field:ident; rename = $key:literal $(, default = $init:expr)?) => {
+    (@write $out:ident, $owner:ident, $field:ident; rename = $key:literal $(, alias = $alias:literal)* $(, default = $init:expr)?) => {
         $crate::record!(@emit $out, $owner, $field, $key)
+    };
+    (@write $out:ident, $owner:ident, $field:ident; alias = $first:literal $(, alias = $alias:literal)* $(, default = $init:expr)?) => {
+        $crate::record!(@emit $out, $owner, $field, core::stringify!($field))
     };
     (@write $out:ident, $owner:ident, $field:ident; $(default = $init:expr)?) => {
         $crate::record!(@emit $out, $owner, $field, core::stringify!($field))
@@ -239,15 +273,31 @@ macro_rules! record {
     }};
 
     (@read $input:ident, $field:ident: $ty:ty; skip = $init:expr) => { $init };
-    (@read $input:ident, $field:ident: $ty:ty; rename = $key:literal $(, default = $init:expr)?) => {
-        $crate::record!(@lookup $input, $ty, $key $(, $init)?)
+    (@read $input:ident, $field:ident: $ty:ty; rename = $key:literal $(, alias = $alias:literal)* $(, default = $init:expr)?) => {
+        $crate::record!(@lookup $input, $ty, $key, [$($alias),*] $(, $init)?)
+    };
+    (@read $input:ident, $field:ident: $ty:ty; alias = $first:literal $(, alias = $alias:literal)* $(, default = $init:expr)?) => {
+        $crate::record!(@lookup $input, $ty, core::stringify!($field), [$first $(, $alias)*] $(, $init)?)
     };
     (@read $input:ident, $field:ident: $ty:ty; $(default = $init:expr)?) => {
-        $crate::record!(@lookup $input, $ty, core::stringify!($field) $(, $init)?)
+        $crate::record!(@lookup $input, $ty, core::stringify!($field), [] $(, $init)?)
     };
-    (@lookup $input:ident, $ty:ty, $name:expr $(, $init:expr)?) => {{
+    (@lookup $input:ident, $ty:ty, $name:expr, [$($alias:literal),*] $(, $init:expr)?) => {{
         let key = $crate::record!(@bytes $name);
-        match $input.get(&key.0, key.1) {
+        let mut found = $input.get(&key.0, key.1);
+        $(
+            let alias = $crate::record!(@bytes $alias);
+            match $input.get(&alias.0, alias.1) {
+                Ok(v) => match found {
+                    Err($crate::Error::MissingKey) => found = Ok(v),
+                    Ok(_) => return Err($crate::Error::DuplicateKey),
+                    Err(e) => return Err(e),
+                }
+                Err($crate::Error::MissingKey) => {},
+                Err(e) => return Err(e),
+            }
+        )*
+        match found {
             Ok(item) => match <$ty as $crate::Deserialize>::deserialize(&item) {
                 Ok(value) => value,
                 Err(e) => return Err(e),

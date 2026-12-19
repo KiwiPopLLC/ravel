@@ -178,3 +178,17 @@ Newtypes forward the input to `visit_newtype_struct`. Structs accept
 maps or sequences. Tuples check length before visiting. The Rattle
 methods take a mutable visitor and omit Serde's static type and field
 names. String callbacks borrow the input deserializer.
+
+### Record aliases and positional inputs
+
+In `record!`, use `#[ravel(rename = "newId", alias = "oldId")]`
+to accept either spelling and serialize only the canonical name.
+List aliases after any rename and before any default. Multiple
+`alias = "..."` entries are allowed. Two input names for the same
+field are a duplicate key. Keep each field's spellings distinct from
+those of other fields.
+
+Derived named structs and `record!` also read arrays in declaration
+order. Skipped fields consume no element. Only explicit defaults allow
+omitting trailing elements, even for optional fields. Extra elements
+return `Error::Index`. See [record tests](tests/derive.rt).
