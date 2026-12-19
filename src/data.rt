@@ -31,6 +31,18 @@ impl<const E: usize, const B: usize> Document<E, B> {
         Document { nodes: [empty; E], bytes: [0u8; B], count: 0, used: 0, parent: E }
     }
 
+    /// Return the complete tree, leaving a single null at its old root.
+    pub fn take(&mut self) -> Result<Document<E, B>, Error> {
+        if !self.complete() { return Err(Error::Unbalanced); }
+        let previous = Document { nodes: self.nodes, bytes: self.bytes, count: self.count,
+            used: self.used, parent: self.parent };
+        // A complete tree has at least one node, including when B is zero.
+        self.nodes[0] = Node { kind: Kind::Null, start: 0, len: 0, after: 1 };
+        self.count = 1;
+        self.used = 0;
+        Ok(previous)
+    }
+
     pub fn clear(&mut self) {
         self.count = 0;
         self.used = 0;

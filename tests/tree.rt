@@ -23,6 +23,16 @@ impl Deserialize for Item {
 }
 
 pub fn test() -> u8 {
+    let mut empty = Document::<1, 0>::new();
+    match empty.take() { Err(Error::Unbalanced) => {}, _ => return 211 }
+    if let Err(_) = empty.serialize_bool(true) { return 212; }
+    let old = match empty.take() { Ok(v) => v, _ => return 213 };
+    match old.root() { Ok(v) => if !v.is_boolean() { return 214; }, _ => return 215 }
+    match empty.root() { Ok(v) => if !v.is_null() { return 216; }, _ => return 217 }
+    let mut partial = Document::<2, 0>::new();
+    if let Err(_) = partial.serialize_seq() { return 218; }
+    match partial.take() { Err(Error::Unbalanced) => {}, _ => return 219 }
+    if let Err(_) = partial.end() { return 220; }
     let original = Item { signed: -9223372036854775807 - 1, unsigned: 18446744073709551615, flag: true };
     let mut doc = Document::<16, 128>::new();
     if let Err(_) = to_value(&original, &mut doc) { return 41; }
