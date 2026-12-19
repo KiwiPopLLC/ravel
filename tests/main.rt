@@ -1,3 +1,4 @@
+mod string;
 mod borrowed;
 mod path;
 mod scalars;
@@ -11,6 +12,7 @@ mod tree;
 use ravel::{Decode, Encode, Error, List, Object, Record, Text, Token, Value};
 
 fn main() -> u8 {
+    let rc = string::run(); if rc != 0 { return rc; }
     let borrowed = borrowed::run(); if borrowed != 0 { return borrowed; }
     let path = path::run(); if path != 0 { return path; }
     let code = scalars::run(); if code != 0 { return code; }

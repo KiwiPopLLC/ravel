@@ -1,0 +1,56 @@
+//! Owned UTF-8 with caller-selected capacity for document values.
+use crate::{Error, Kind, Serialize, Serializer, Deserialize, Deserializer, utf8_error};
+
+#[derive(Copy, Drop)]
+pub struct String<const N: usize> {
+    data: [u8; N],
+    len: usize,
+}
+impl<const N: usize> Clone for String<N> { fn clone(&self) -> Self { *self } }
+
+impl<const N: usize> String<N> {
+    pub fn new() -> Self { Self { data: [0; N], len: 0 } }
+    pub fn len(&self) -> usize { self.len }
+    pub fn capacity(&self) -> usize { N }
+    pub fn is_empty(&self) -> bool { self.len == 0 }
+    pub fn clear(&mut self) { self.len = 0; }
+    pub fn as_bytes(&self) -> &[u8; N] { &self.data }
+
+    pub fn from_bytes<const M: usize>(input: &[u8; M], len: usize) -> Result<Self, Error> {
+        let mut value = Self::new();
+        match value.push_str(input, len) { Ok(()) => Ok(value), Err(e) => Err(e) }
+    }
+
+    /// A rejected append leaves the original value intact. The error
+    /// position is relative to the supplied prefix.
+    pub fn push_str<const M: usize>(&mut self, input: &[u8; M], len: usize) -> Result<(), Error> {
+        if len > M || self.len > N || len > N - self.len { return Err(Error::Capacity); }
+        let at = utf8_error(input, len);
+        if at != len { return Err(Error::InvalidUtf8(at)); }
+        let mut i = 0usize;
+        while i < len {
+            self.data[self.len + i] = input[i];
+            i += 1;
+        }
+        self.len += len;
+        Ok(())
+    }
+}
+
+impl<const N: usize> Serialize for String<N> {
+    fn serialize<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
+        out.serialize_str(&self.data, self.len)
+    }
+}
+impl<const N: usize> Deserialize for String<N> {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        match input.kind() { Kind::String => {}, _ => return Err(Error::TypeMismatch) }
+        let mut value = Self::new();
+        let len = match input.copy_to(&mut value.data) { Ok(n) => n, Err(e) => return Err(e) };
+        if len > N { return Err(Error::Capacity); }
+        let at = utf8_error(&value.data, len);
+        if at != len { return Err(Error::InvalidUtf8(at)); }
+        value.len = len;
+        Ok(value)
+    }
+}

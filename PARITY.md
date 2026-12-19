@@ -71,10 +71,21 @@ after earlier runs approached the machine's memory limit. This prevented
 checking the Ravel and Ravel JSON theorems. The behavioral results here
 carry no formal safety guarantee.
 
+## Typed strings and field conversions
+
+The [string tests](tests/string.rt) exercise `ravel::String<N>` with
+caller-selected storage. The JSON adapter round-tripped an 8,192-byte
+string and rejected the same input with one byte less space. The [derive
+tests](tests/derive.rt) and JSON integration cover custom field conversions.
+Across 627 tuple and enum inputs the adapter matched Serde's serialized
+bytes or rejection stage, including missing defaults, alias collisions
+and failed conversions.
+
 ## Remaining differences
 
-* Field hooks support owned named records. Tuple and enum fields
-  are unsupported. Paths use Rattle identifiers separated by `::`.
+* Field hooks cover owned named records, tuple structs and tuple variants
+  of arity 2–16, and named variant fields. Newtype payloads and borrowed
+  derives lack field hooks. Paths use identifiers separated by `::`.
   The attribute accepts no quoted paths or generic arguments.
 
 * Native strings serialize directly into documents. The default

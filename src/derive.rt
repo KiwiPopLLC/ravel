@@ -101,6 +101,9 @@ macro_rules! record {
           $(#[ravel(untagged $($bare:tt)*)])?
           $variant:ident $(($($(#[ravel($($options:tt)+)])? $payload:ty),+ $(,)?))?
           $({ $( $(#[ravel(rename = $key:literal)])? $(#[ravel(alias = $old:literal)])*
+                 $(#[ravel(with $($adapter:tt)+)])?
+                 $(#[ravel(serialize_with $($encode:tt)+)])?
+                 $(#[ravel(deserialize_with $($decode:tt)+)])?
                  $(#[ravel(skip = $skip:expr)])?
                  $(#[ravel(skip_deserializing = $local_value:expr)])?
                  $(#[ravel(skip_serializing $($tail:tt)*)])?
@@ -112,6 +115,7 @@ macro_rules! record {
             $($(other $($other)*)? $(untagged $($bare)*)? { [$(skip $($both)*)? $(skip_serializing $($ser)*)? $(skip_deserializing $($de)*)?]
               [$rule [$($wire)? $(($($directions)+))?] [$($alias)*]] [$fields $($local)?] $variant
               $(($([$($($options)+)?] $payload),+))? $({ $([[$($key)?] [$($old)*] [
+                  $(with $($adapter)+)? $(serialize_with $($encode)+)? $(deserialize_with $($decode)+)?
                   $(skip = $skip)? $(skip_deserializing = $local_value)?
                   $(skip_serializing $($tail)*)?
                   $(skip_serializing_if = $predicate $(, default = $otherwise)?)?
@@ -558,6 +562,33 @@ macro_rules! record {
         }
     };
 
+    // A tuple position may override either or both directions. Keep
+    // decoding errors inside @read_tuple for untagged variant fallback.
+    (@put_element $out:ident, $field:ident, [with = $m:ident $(:: $p:ident)* $(, default = $init:expr)?]) => {
+        $crate::record!(@put_element $out, $field, [serialize_with = $m $(:: $p)* ::serialize])
+    };
+    (@put_element $out:ident, $field:ident, [serialize_with = $f:ident $(:: $p:ident)*
+        $(, deserialize_with = $g:ident $(:: $q:ident)*)? $(, default = $init:expr)?]) => {
+        if let Err(e) = $f $(:: $p)*($field, $out) { return Err(e); }
+    };
+    (@put_element $out:ident, $field:ident, [deserialize_with = $g:ident $(:: $q:ident)* $(, default = $init:expr)?]) => {
+        $crate::record!(@put_element $out, $field, [])
+    };
+    (@next_element $input:ident, $size:ident, $index:ident, $ty:ty, [with = $m:ident $(:: $p:ident)* $(, default = $init:expr)?]) => {
+        $crate::record!(@next_element $input, $size, $index, $ty, [deserialize_with = $m $(:: $p)* ::deserialize $(, default = $init)?])
+    };
+    (@next_element $input:ident, $size:ident, $index:ident, $ty:ty, [serialize_with = $f:ident $(:: $p:ident)* $(, $($more:tt)+)?]) => {
+        $crate::record!(@next_element $input, $size, $index, $ty, [$($($more)+)?])
+    };
+    (@next_element $input:ident, $size:ident, $index:ident, $ty:ty, [deserialize_with = $f:ident $(:: $p:ident)* $(, default = $init:expr)?]) => {{
+        if $index < $size {
+            $index += 1;
+            match $input.get_index($index - 1) {
+                Ok(item) => $crate::Deserializer::deserialize_with::<$ty>(&item, $f $(:: $p)*),
+                Err(e) => Err(e),
+            }
+        } else { $crate::record!(@tuple_missing $($init)?) }
+    }};
     (@put_element $out:ident, $field:ident, [skip = $init:expr]) => { () };
     (@put_element $out:ident, $field:ident, [skip_serializing $(, default = $init:expr)?]) => { () };
     (@put_element $out:ident, $field:ident, [skip_serializing_if = $pred:ident $(, default = $init:expr)?]) => {
@@ -768,6 +799,17 @@ macro_rules! record {
     (@emit_field [$key:tt $old:tt [$($opts:tt)*]] $out:ident, $k:ident, $field:ident) => {
         $crate::record!(@emit_if $out, $k, $field; $($opts)*);
     };
+    (@emit_if $out:ident, $k:ident, $field:ident; with = $($opts:tt)+) => {
+        if let Err(e) = $out.serialize_str(&$k.0, $k.1) { return Err(e); }
+        $crate::record!(@put_element $out, $field, [with = $($opts)+]);
+    };
+    (@emit_if $out:ident, $k:ident, $field:ident; serialize_with = $($opts:tt)+) => {
+        if let Err(e) = $out.serialize_str(&$k.0, $k.1) { return Err(e); }
+        $crate::record!(@put_element $out, $field, [serialize_with = $($opts)+]);
+    };
+    (@emit_if $out:ident, $k:ident, $field:ident; deserialize_with = $($opts:tt)+) => {
+        $crate::record!(@emit_if $out, $k, $field;);
+    };
     (@emit_if $out:ident, $k:ident, $field:ident; skip = $init:expr) => { () };
     (@emit_if $out:ident, $k:ident, $field:ident; skip_serializing $(, default = $init:expr)?) => { () };
     (@emit_if $out:ident, $k:ident, $field:ident; skip_serializing_if = $pred:ident $(, default = $init:expr)?) => {
@@ -795,6 +837,19 @@ macro_rules! record {
         );
         result
     }};
+    (@enum_read $fields:tt $key:tt $old:tt $input:ident, $field:ident: $ty:ty; with = $m:ident $(:: $p:ident)* $(, default = $init:expr)?) => {
+        $crate::record!(@enum_read $fields $key $old $input, $field: $ty; deserialize_with = $m $(:: $p)* ::deserialize $(, default = $init)?)
+    };
+    (@enum_read $fields:tt $key:tt $old:tt $input:ident, $field:ident: $ty:ty; serialize_with = $f:ident $(:: $p:ident)* $(, $($more:tt)+)?) => {
+        $crate::record!(@enum_read $fields $key $old $input, $field: $ty; $($($more)+)?)
+    };
+    (@enum_read $fields:tt $key:tt [$($old:literal)*] $input:ident, $field:ident: $ty:ty; deserialize_with = $f:ident $(:: $p:ident)* $(, default = $init:expr)?) => {
+        match $crate::record!(@find $input, $crate::record!(@enum_field $fields $key $field), [$($old),*]) {
+            Ok(item) => $crate::Deserializer::deserialize_with::<$ty>(&item, $f $(:: $p)*),
+            Err($crate::Error::MissingKey) => $crate::record!(@tuple_missing $($init)?),
+            Err(e) => Err(e),
+        }
+    };
     (@enum_read $fields:tt $key:tt $old:tt $input:ident, $field:ident: $ty:ty; skip = $init:expr) => { Ok($init) };
     (@enum_read $fields:tt $key:tt $old:tt $input:ident, $field:ident: $ty:ty; skip_deserializing = $init:expr) => { Ok($init) };
     (@enum_read $fields:tt $key:tt $old:tt $input:ident, $field:ident: $ty:ty; skip_serializing $(, $($tail:tt)*)?) => {

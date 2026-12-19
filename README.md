@@ -221,6 +221,34 @@ a different value type for each field. A second key before its value
 returns `Error::Unbalanced`. A failed conversion leaves the cursor in
 place. Decode an unwanted validated subtree as `IgnoredAny` to skip it.
 
+## Owned strings and tuple conversions
+
+Use `ravel::String<8192>` for an owned value larger than the 128-byte
+`Text` limit. The capacity counts UTF-8 bytes. Choose enough space in
+the document and output buffer as well. `push_str(&bytes, len)` checks
+the prefix before appending. Read only the first `len()` bytes from
+`as_bytes()`. Clearing a string resets its length and keeps its storage.
+Object names and numeric tokens retain their separate limits.
+
+A pair of `serialize` and `deserialize` functions in a module can convert
+tuple positions and named enum fields. For example, the JSON tests use
+a one-based index on the wire.
+
+```rattle
+ravel::record! {
+    struct Indices(
+        #[ravel(with = slot)] u8,
+        #[ravel(serialize_with = slot::serialize)] u8,
+        #[ravel(deserialize_with = slot::deserialize, default = 7)] u8,
+    );
+}
+```
+
+On named variant fields put rename and alias attributes before the
+conversion attribute. A missing trailing value uses its default. An
+invalid present value fails that variant, allowing an untagged enum to
+try its next candidate.
+
 ## Build and test
 
 Use the self-hosted compiler from [Rattle 3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56). Keep the upstream checkout named `rattle` beside `ravel` and `ravel-json`. The manifest uses the upstream standard core. Run the following from this repository for a quick test on x86-64 Linux.

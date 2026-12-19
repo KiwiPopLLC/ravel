@@ -1,0 +1,13 @@
+use ravel::{String, Error};
+pub fn run() -> u8 {
+    let mut s = String::<257>::new();
+    if let Err(_) = s.push_str(&[65u8; 255], 255) { return 1; }
+    match s.push_str(&[194u8], 1) { Err(Error::InvalidUtf8(0)) => {}, _ => return 2 }
+    if s.len() != 255 { return 3; }
+    if let Err(_) = s.push_str(&[194u8, 162], 2) { return 4; }
+    match s.push_str(b"x", 1) { Err(Error::Capacity) => {}, _ => return 5 }
+    if s.len() != s.capacity() || s.as_bytes()[256] != 162 { return 6; }
+    s.clear();
+    if !s.is_empty() { return 7; }
+    match String::<0>::from_bytes(b"", 0) { Ok(_) => 0, _ => 8 }
+}

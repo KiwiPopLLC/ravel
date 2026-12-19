@@ -2,6 +2,8 @@
 mod display;
 mod record;
 mod character;
+mod string;
+pub use string::String;
 pub use record::Record;
 
 #[derive(Drop)]
