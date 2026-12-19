@@ -338,10 +338,18 @@ impl<'a, const E: usize, const B: usize> ValueRef<'a, E, B> {
 /// No recursive calls depend on the depth of untrusted input.
 impl<'a, const E: usize, const B: usize> crate::Serialize for ValueRef<'a, E, B> {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        self.doc.replay(self.index, self.node().after, s)
+    }
+}
+
+impl<const E: usize, const B: usize> Document<E, B> {
+    // Replaying a prefix and suffix around a replacement rebuilds all
+    // ancestor counts and byte offsets without retaining stale references.
+    fn replay<S: Serializer>(&self, start: usize, end: usize, s: &mut S) -> Result<(), Error> {
         let mut scratch = [0u8; B];
-        let mut i = self.index;
-        while i < self.node().after {
-            let value = ValueRef { doc: self.doc, index: i };
+        let mut i = start;
+        while i < end {
+            let value = ValueRef { doc: self, index: i };
             let node = value.node();
             let step = match node.kind {
                 Kind::Null => s.serialize_unit(),
@@ -440,20 +448,28 @@ impl<const E: usize, const B: usize> Document<E, B> {
     /// order. Uses constant extra storage and never recurses on input.
     pub fn sort_all_objects(&mut self) -> Result<(), Error> {
         if !self.complete() { return Err(Error::Unbalanced); }
-        let mut parent = E;
-        let mut i = 0usize;
-        while i < self.count {
+        self.sort_range(0, true);
+        Ok(())
+    }
+
+    fn sort_range(&mut self, root: usize, recursive: bool) {
+        let mut parent = self.nodes[root].start;
+        let stop = self.nodes[root].after;
+        let mut i = root;
+        while i < stop {
             let node = self.nodes[i];
             if let Kind::Object = node.kind {
-                let mut key = i + 1;
-                while key < node.after - 1 {
-                    let end = self.nodes[key + 1].after;
-                    let mut dest = i + 1;
-                    while dest < key && !self.key_before(key, dest) {
-                        dest = self.nodes[dest + 1].after;
+                if recursive || i == root {
+                    let mut key = i + 1;
+                    while key < node.after - 1 {
+                        let end = self.nodes[key + 1].after;
+                        let mut dest = i + 1;
+                        while dest < key && !self.key_before(key, dest) {
+                            dest = self.nodes[dest + 1].after;
+                        }
+                        if dest < key { self.rotate(dest, key, end); }
+                        key = end;
                     }
-                    if dest < key { self.rotate(dest, key, end); }
-                    key = end;
                 }
             }
             // Rebuild parent links in preorder after moving entire subtrees.
@@ -464,6 +480,74 @@ impl<const E: usize, const B: usize> Document<E, B> {
             }
             i += 1;
         }
+    }
+}
+
+/// Exclusive cursor into a complete tree. Its index always denotes a
+/// value, never an object key or a closing event. The cursor cannot escape
+/// its document, and a child borrow prevents edits to any ancestor.
+#[derive(Drop)]
+pub struct Slot<'a, const E: usize, const B: usize> {
+    doc: &'a mut Document<E, B>,
+    index: usize,
+}
+
+impl<const E: usize, const B: usize> Document<E, B> {
+    pub fn root_mut(&mut self) -> Result<Slot<'_, E, B>, Error> {
+        if !self.complete() { return Err(Error::Unbalanced); }
+        Ok(Slot { doc: self, index: 0 })
+    }
+}
+
+impl<'a, const E: usize, const B: usize> Slot<'a, E, B> {
+    pub fn get(&self) -> ValueRef<'_, E, B> { ValueRef { doc: &*self.doc, index: self.index } }
+
+    pub fn borrow_mut(&mut self) -> Slot<'_, E, B> {
+        Slot { doc: &mut *self.doc, index: self.index }
+    }
+
+    /// Descend only after a unique match. A failed lookup preserves the selection.
+    pub fn select_key<const N: usize>(&mut self, key: &[u8; N], len: usize) -> Result<(), Error> {
+        let next = match self.get().get(key, len) { Ok(v) => v.index, Err(e) => return Err(e) };
+        self.index = next;
         Ok(())
+    }
+
+    pub fn select_index(&mut self, index: usize) -> Result<(), Error> {
+        let next = match self.get().get_index(index) { Ok(v) => v.index, Err(e) => return Err(e) };
+        self.index = next;
+        Ok(())
+    }
+
+    /// The replacement is one complete subtree. A failure does not change
+    /// the original document. Its prefix has the same event count on success.
+    pub fn replace<const N: usize, const M: usize>(&mut self, value: &ValueRef<'_, N, M>) -> Result<(), Error> {
+        use crate::Serialize;
+        let mut next = Document::<E, B>::new();
+        if let Err(e) = self.doc.replay(0, self.index, &mut next) { return Err(e); }
+        if let Err(e) = value.serialize(&mut next) { return Err(e); }
+        let after = self.doc.nodes[self.index].after;
+        if let Err(e) = self.doc.replay(after, self.doc.count, &mut next) { return Err(e); }
+        if !next.complete() { return Err(Error::Unbalanced); }
+        *self.doc = next;
+        Ok(())
+    }
+
+    pub fn sort_all_objects(&mut self) { self.doc.sort_range(self.index, true); }
+
+    pub fn sort_keys(&mut self) -> Result<(), Error> {
+        if !self.get().is_object() { return Err(Error::TypeMismatch); }
+        self.doc.sort_range(self.index, false);
+        Ok(())
+    }
+
+    pub fn take(&mut self) -> Result<Document<E, B>, Error> {
+        if self.index == 0 { return self.doc.take(); }
+        let mut prior = Document::<E, B>::new();
+        if let Err(e) = crate::to_value(&self.get(), &mut prior) { return Err(e); }
+        let mut null = Document::<1, 0>::new();
+        if let Err(e) = null.serialize_unit() { return Err(e); }
+        let value = match null.root() { Ok(v) => v, Err(e) => return Err(e) };
+        match self.replace(&value) { Ok(()) => Ok(prior), Err(e) => Err(e) }
     }
 }

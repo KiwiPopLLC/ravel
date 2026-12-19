@@ -167,6 +167,16 @@ local fixtures only.
 
 `Document::take()` returns the complete tree in independent storage of the same capacity and leaves a single null at the root. This copies the bounded buffers. An empty or unfinished document returns `Error::Unbalanced` and stays unchanged.
 
+`Document::root_mut()` returns an exclusive `Slot` for a complete tree.
+`select_key(key, len)` and `select_index(index)` descend on success.
+Use `borrow_mut()` for a shorter selection while keeping the parent
+cursor. Read through `get()`, replace from another document's
+`ValueRef` with `replace`, or extract a subtree with `take`. A failed
+lookup or edit leaves the selection and tree unchanged. Replacement
+replays the enclosing tree into one temporary document. A nested take
+also returns a full-capacity document. `sort_keys()` sorts just the
+current object and `sort_all_objects()` includes its descendants.
+
 `Document::sort_all_objects()` stably sorts each object's keys in UTF-8 byte order. It uses constant extra storage and quadratic time for wide objects. It preserves array order, repeated keys and number spellings. An incomplete document returns `Error::Unbalanced`.
 
 `Serializer::serialize_entry` dispatches through `serialize_key` followed by `serialize_value`. Formats can specialize key encoding independently of value encoding.

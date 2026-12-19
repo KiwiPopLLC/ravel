@@ -23,6 +23,7 @@ impl Deserialize for Item {
 }
 
 pub fn test() -> u8 {
+    let slot_code = slots(); if slot_code != 0 { return slot_code; }
     let mut empty = Document::<1, 0>::new();
     match empty.take() { Err(Error::Unbalanced) => {}, _ => return 211 }
     if let Err(_) = empty.serialize_bool(true) { return 212; }
@@ -65,4 +66,32 @@ fn more() -> u8 {
     let last: i16 = match clone.element(3) { Ok(v) => v, Err(_) => return 58 };
     if last != 300 { return 59; }
     super::access::test()
+}
+
+fn slots() -> u8 {
+    let mut doc = Document::<10, 12>::new();
+    if let Ok(_) = doc.root_mut() { return 221; }
+    let v = Item { signed: -1, unsigned: 9, flag: true };
+    if let Err(_) = to_value(&v, &mut doc) { return 222; }
+    let mut numbers = Document::<6, 4>::new();
+    if let Err(_) = to_value(&[5u8, 6], &mut numbers) { return 223; }
+    {
+        let mut root = match doc.root_mut() { Ok(v) => v, _ => return 224 };
+        if let Ok(_) = root.select_index(0) { return 225; }
+        if let Ok(_) = root.select_key(b"no", 2) { return 226; }
+        let next = match numbers.root() { Ok(v) => v, _ => return 227 };
+        {
+            let mut field = root.borrow_mut();
+            if let Err(_) = field.select_key(b"m", 1) { return 228; }
+            match field.replace(&next) { Err(Error::Capacity) => {}, _ => return 229 }
+            match field.get().as_u64() { Ok(9) => {}, _ => return 230 }
+            let n = match next.get_index(1) { Ok(v) => v, _ => return 231 };
+            if let Err(_) = field.replace(&n) { return 232; }
+            match field.get().as_u64() { Ok(6) => {}, _ => return 233 }
+        }
+        if let Err(_) = root.sort_keys() { return 234; }
+    }
+    let updated: Item = match from_value(&doc) { Ok(v) => v, _ => return 235 };
+    if updated.signed != -1 || updated.unsigned != 6 || !updated.flag { return 236; }
+    0
 }

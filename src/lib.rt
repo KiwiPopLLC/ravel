@@ -193,7 +193,7 @@ pub mod de;
 pub mod tagged;
 pub mod case;
 pub use number::{number_end, Decimal};
-pub use data::{Entries, Document, Kind, ValueRef, Children};
+pub use data::{Slot, Entries, Document, Kind, ValueRef, Children};
 pub use ser::{Serialize, Serializer, Optional, to_value};
 pub use de::{DeserializeSeed, IgnoredAny, Deserialize, Deserializer, from_value};
 
