@@ -40,6 +40,9 @@ pub trait Deserializer: Drop {
     fn tuple_len(&self) -> Result<usize, Error> {
         match self.kind() { Kind::Array => Ok(self.len()), _ => Err(Error::TypeMismatch) }
     }
+    /// Fixed-arity formats may reject a mismatched tuple struct before
+    /// visiting any elements. Sequence formats allow trailing defaults.
+    fn check_tuple_struct_len(&self, _expected: usize) -> Result<(), Error> { Ok(()) }
     fn get<const N: usize>(&self, key: &[u8; N], len: usize) -> Result<Self, Error>;
     fn get_index(&self, index: usize) -> Result<Self, Error>;
     fn get_entry(&self, index: usize) -> Result<(Self, Self), Error>;

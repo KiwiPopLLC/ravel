@@ -16,7 +16,7 @@ enum State { Active, Paused }
 struct Item { id: u64, state: State }
 ```
 
-Field order determines write order. On read, fields are selected by name, unknown fields are ignored, and a required missing field or ambiguous name is an error. Unit variants use their names as strings. A single-payload variant such as `Count(3)` maps to a one-entry object like `{"Count":3}`. A named variant such as `Opened { id: Id(42), active: true }` maps to `{"Opened":{"id":42,"active":true}}`. A single-field tuple struct such as `struct Id(u32);` uses the inner value's representation. Tuple structs with 2 through 16 fields use arrays. Tuple variants put that array under the variant name, for example `{"Pair":[7,true]}`. The decoder also accepts unit tags with null payloads and named variants with positional arrays in field order. Positional inputs require the exact field count. Unrecognized tags return `Error::UnknownVariant`. Encoded names may use up to 128 UTF-8 bytes.
+Field order determines write order. On read, fields are selected by name, unknown fields are ignored, and a required missing field or ambiguous name is an error. Unit variants use their names as strings. A single-payload variant such as `Count(3)` maps to a one-entry object like `{"Count":3}`. A named variant such as `Opened { id: Id(42), active: true }` maps to `{"Opened":{"id":42,"active":true}}`. A single-field tuple struct such as `struct Id(u32);` uses the inner value's representation. Tuple structs with 2 through 16 fields use arrays. Tuple variants put that array under the variant name, for example `{"Pair":[7,true]}`. The decoder also accepts unit tags with null payloads and named variants with positional arrays in field order. Positional inputs without default or skip attributes require the exact field count. Unrecognized tags return `Error::UnknownVariant`. Encoded names may use up to 128 UTF-8 bytes.
 
 Use `record!` to define a struct with custom field mappings. The enclosing macro consumes these field attributes.
 
@@ -293,7 +293,7 @@ ravel::record! {
 ```
 
 Here 4 decodes as Small, 300 as Large, and null as Empty. Named variants
-match objects only. Tuple variants require the exact array length.
+match objects only. Plain tuple variants require the exact array length.
 Alternatives read the same immutable document, which can mean repeated
 work for overlapping schemas. If all attempts fail, decoding reports
 `Error::UnknownVariant`. This form applies to the whole enum and does
@@ -486,8 +486,41 @@ locally. An input-only field can use `skip_serializing, default = expr`.
 These options apply to named fields across all four representations.
 External and internal positional input skips locally initialized fields
 without consuming an element. Untagged decoding can fall through to a
-later variant when a present value fails to decode. These field options do not
-apply to tuple elements. For whole variants use the skip attributes above. See [the tests](tests/derive.rt).
+later variant when a present value fails to decode. For whole variants
+use the skip attributes above. See [the tests](tests/derive.rt).
+
+### Tuple field defaults and skips
+
+`record!` accepts attributes on tuple structs and on external, adjacent
+and untagged tuple variants with 2 through 16 elements.
+
+```rust
+fn is_zero(value: &u8) -> bool { *value == 0 }
+
+ravel::record! {
+    struct Counts(
+        pub u8,
+        #[ravel(skip = 7)] u8,
+        #[ravel(skip_serializing_if = is_zero, default = 0)] pub u8,
+    );
+}
+```
+
+`Counts(1, 9, 0)` writes as `[1]`. Decoding that array yields
+`Counts(1, 7, 0)`. A skipped field needs neither wire trait.
+`skip_deserializing = expr` also initializes a local field without
+consuming input, but writes its value. `skip_serializing` reads a field
+and omits it on output. Pair either serialization skip with
+`default = expr` to accept a missing trailing element. Omitting a
+middle element shifts later values left. No placeholder is inserted.
+
+Defaults apply only after the input ends. Extra values and missing
+required elements return `Error::Index`. A present value must decode
+as its declared type. Fixed-arity adapters can override
+`Deserializer::check_tuple_struct_len` to check the number of input
+fields before applying defaults. Ordinary arrays and unannotated tuples
+keep their fixed length. Single-field newtypes use the scalar derives.
+See [tuple shape tests](tests/shapes.rt).
 
 ### Binary values
 

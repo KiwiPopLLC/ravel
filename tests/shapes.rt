@@ -16,6 +16,7 @@ enum Event {
 }
 
 pub fn run() -> u8 {
+    let rc = tuple_options(); if rc != 0 { return rc; }
     let rc = wrapped(); if rc != 0 { return rc; }
     let code = tagged();
     if code != 0 { return code; }
@@ -151,4 +152,46 @@ fn wrapped() -> u8 {
     let back: Result<Wrapped, Error> = from_value(&doc);
     match back { Ok(Wrapped::Unit(())) => {}, _ => return 151 }
     match to_value(&Wrapped::Bad(7), &mut doc) { Err(Error::TypeMismatch) => 0, _ => 152 }
+}
+
+// A skipped cache does not implement either wire trait.
+#[derive(Drop)]
+struct Cache(u32);
+
+fn is_zero(n: &u8) -> bool { *n == 0 }
+
+ravel::record! {
+    pub struct Cached(
+        pub u8,
+        #[ravel(skip = Cache(7))] Cache,
+        #[ravel(skip_serializing_if = is_zero, default = 0)] pub u8,
+    );
+}
+ravel::record! {
+    enum Packet {
+        #[ravel(rename = "frame")]
+        #[ravel(alias = "old")]
+        Payload(u8, #[ravel(skip = Cache(5))] Cache, #[ravel(default = 123)] u8),
+    }
+}
+ravel::record! {
+    struct Wide(u8,u8,u8,u8,u8,u8,u8,u8,u8,u8,u8,u8,u8,u8,u8, #[ravel(default = 16)] u8);
+}
+
+fn tuple_options() -> u8 {
+    let mut doc = Document::<32, 128>::new();
+    if let Err(_) = to_value(&Cached(1, Cache(99), 0), &mut doc) { return 101; }
+    let array: Result<[u8; 1], Error> = from_value(&doc);
+    match array { Ok(v) => if v[0] != 1 { return 102; }, _ => return 103 }
+    let restored: Result<Cached, Error> = from_value(&doc);
+    match restored { Ok(Cached(1, Cache(7), 0)) => {}, _ => return 104 }
+    if let Err(_) = to_value(&Packet::Payload(2, Cache(11), 4), &mut doc) { return 105; }
+    let packet: Result<Packet, Error> = from_value(&doc);
+    match packet { Ok(Packet::Payload(2, Cache(5), 4)) => {}, _ => return 106 }
+    if let Err(_) = to_value(&[1u8; 15], &mut doc) { return 107; }
+    let wide: Result<Wide, Error> = from_value(&doc);
+    match wide { Ok(v) => if v.15 != 16 { return 108; }, _ => return 109 }
+    if let Err(_) = to_value(&[1u8; 17], &mut doc) { return 110; }
+    let long: Result<Wide, Error> = from_value(&doc);
+    match long { Err(Error::Index) => 0, _ => 111 }
 }
