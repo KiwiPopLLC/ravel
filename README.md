@@ -162,3 +162,19 @@ Insertion accepts indices through the current length. Removal requires an
 existing index. An invalid index or a full destination leaves the sequence
 unchanged. Use `remove` to preserve order or `swap_remove` to fill the
 vacated slot with the final element in constant time.
+
+### Typed visitor callbacks
+
+Use the numeric `deserialize_i8` through `deserialize_i128` methods, their
+unsigned counterparts, or `deserialize_f32` and `deserialize_f64` to check
+the requested type before invoking a visitor. Small integer callbacks
+forward to the matching signed or unsigned 64-bit callback by default.
+The default `visit_number` tries unsigned and signed 64-bit integers,
+then 128-bit integers, then f64. Override it for original decimal text
+or exact handling of numbers beyond 128 bits.
+
+`deserialize_option` calls `visit_none` for null and `visit_some` otherwise.
+Newtypes forward the input to `visit_newtype_struct`. Structs accept
+maps or sequences. Tuples check length before visiting. The Rattle
+methods take a mutable visitor and omit Serde's static type and field
+names. String callbacks borrow the input deserializer.

@@ -6,7 +6,35 @@ pub trait Visitor<T> {
     fn visit_unit(&mut self) -> Result<T, Error> { Err(Error::TypeMismatch) }
     fn visit_bool(&mut self, value: bool) -> Result<T, Error> { Err(Error::TypeMismatch) }
     fn visit_str<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { Err(Error::TypeMismatch) }
-    fn visit_number<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_none(&mut self) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_some<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_newtype_struct<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> {
+        Err(Error::TypeMismatch)
+    }
+
+    /// Preserve a custom decimal visitor's access to the original spelling.
+    /// The default dispatch uses the narrowest lossless integer category.
+    fn visit_number<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> {
+        if let Ok(v) = input.as_u64() { return self.visit_u64(v); }
+        if let Ok(v) = input.as_i64() { return self.visit_i64(v); }
+        if let Ok(v) = input.as_u128() { return self.visit_u128(v); }
+        if let Ok(v) = input.as_i128() { return self.visit_i128(v); }
+        match input.as_f64() { Ok(v) => self.visit_f64(v), Err(e) => Err(e) }
+    }
+
+    fn visit_i8(&mut self, value: i8) -> Result<T, Error> { self.visit_i64(value as i64) }
+    fn visit_i16(&mut self, value: i16) -> Result<T, Error> { self.visit_i64(value as i64) }
+    fn visit_i32(&mut self, value: i32) -> Result<T, Error> { self.visit_i64(value as i64) }
+    fn visit_i64(&mut self, value: i64) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_i128(&mut self, value: i128) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_u8(&mut self, value: u8) -> Result<T, Error> { self.visit_u64(value as u64) }
+    fn visit_u16(&mut self, value: u16) -> Result<T, Error> { self.visit_u64(value as u64) }
+    fn visit_u32(&mut self, value: u32) -> Result<T, Error> { self.visit_u64(value as u64) }
+    fn visit_u64(&mut self, value: u64) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_u128(&mut self, value: u128) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_f32(&mut self, value: f32) -> Result<T, Error> { self.visit_f64(value as f64) }
+    fn visit_f64(&mut self, value: f64) -> Result<T, Error> { Err(Error::TypeMismatch) }
+
     fn visit_seq<D: Deserializer>(&mut self, seq: &mut SeqAccess<'_, D>) -> Result<T, Error> {
         Err(Error::TypeMismatch)
     }

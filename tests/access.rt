@@ -51,6 +51,8 @@ impl Visitor<i32> for Total {
 }
 
 pub fn test() -> u8 {
+    let typed = callbacks();
+    if typed != 0 { return typed; }
     let mut doc = Document::<8, 32>::new();
     if let Ok(_) = doc.sort_all_objects() { return 235; }
     let mut sum = Total {};
@@ -72,6 +74,10 @@ pub fn test() -> u8 {
     let array = match doc.root() { Ok(v) => v, Err(_) => return 73 };
     let m: i32 = match array.deserialize_any(&mut sum) { Ok(v) => v, Err(_) => return 74 };
     if m != 13 { return 75; }
+    match array.deserialize_tuple(3, &mut sum) { Ok(13) => {}, _ => return 144 }
+    match array.deserialize_tuple_struct(2, &mut sum) { Err(Error::Index) => {}, _ => return 145 }
+    match array.deserialize_map(&mut sum) { Err(Error::TypeMismatch) => {}, _ => return 146 }
+    match array.deserialize_struct(&mut sum) { Ok(13) => {}, _ => return 147 }
     let first = match array.get_index(0) { Ok(v) => v, Err(_) => return 76 };
     let scalar: i32 = match first.deserialize_any(&mut sum) { Ok(v) => v, Err(_) => return 77 };
     if scalar != 11 { return 78; }
@@ -130,4 +136,48 @@ fn mutations() -> u8 {
     if !seq.is_empty() { return 219; }
     let mut zero = ravel::Sequence::<i32, 0>::new();
     match zero.insert(0, 1) { Err(Error::Capacity) => 0, _ => 220 }
+}
+
+#[derive(Drop)]
+struct Scalar {}
+
+impl Visitor<i32> for Scalar {
+    fn visit_none(&mut self) -> Result<i32, Error> { Ok(1) }
+    fn visit_some<D: Deserializer>(&mut self, input: &D) -> Result<i32, Error> {
+        i32::deserialize(input)
+    }
+    fn visit_newtype_struct<D: Deserializer>(&mut self, input: &D) -> Result<i32, Error> {
+        input.deserialize_i8(self)
+    }
+    fn visit_i64(&mut self, v: i64) -> Result<i32, Error> { Ok(if v == -128 { 2 } else { 3 }) }
+    fn visit_u64(&mut self, v: u64) -> Result<i32, Error> { Ok(if v == 256 { 4 } else { 5 }) }
+    fn visit_f64(&mut self, v: f64) -> Result<i32, Error> { Ok(if v == 0.5 { 6 } else { 7 }) }
+    fn visit_u128(&mut self, v: u128) -> Result<i32, Error> {
+        Ok(if v == 18446744073709551616u128 { 8 } else { 9 })
+    }
+}
+
+fn callbacks() -> u8 {
+    let mut doc = Document::<12, 96>::new();
+    let data = ((), -128i16, 256u32, 0.5f64, 18446744073709551616u128, true);
+    if let Err(_) = to_value(&data, &mut doc) { return 125; }
+    let root = match doc.root() { Ok(v) => v, Err(_) => return 126 };
+    let mut visitor = Scalar {};
+    let null = match root.get_index(0) { Ok(v) => v, _ => return 127 };
+    let signed = match root.get_index(1) { Ok(v) => v, _ => return 128 };
+    let unsigned = match root.get_index(2) { Ok(v) => v, _ => return 129 };
+    let float = match root.get_index(3) { Ok(v) => v, _ => return 130 };
+    let wide = match root.get_index(4) { Ok(v) => v, _ => return 131 };
+    let flag = match root.get_index(5) { Ok(v) => v, _ => return 132 };
+    match null.deserialize_option(&mut visitor) { Ok(1) => {}, _ => return 133 }
+    match signed.deserialize_option(&mut visitor) { Ok(-128) => {}, _ => return 134 }
+    match signed.deserialize_newtype_struct(&mut visitor) { Ok(2) => {}, _ => return 135 }
+    match signed.deserialize_any(&mut visitor) { Ok(2) => {}, _ => return 136 }
+    match unsigned.deserialize_any(&mut visitor) { Ok(4) => {}, _ => return 137 }
+    match unsigned.deserialize_u16(&mut visitor) { Ok(4) => {}, _ => return 138 }
+    match unsigned.deserialize_u8(&mut visitor) { Err(Error::Number) => {}, _ => return 139 }
+    match float.deserialize_f32(&mut visitor) { Ok(6) => {}, _ => return 140 }
+    match float.deserialize_any(&mut visitor) { Ok(6) => {}, _ => return 141 }
+    match wide.deserialize_any(&mut visitor) { Ok(8) => {}, _ => return 142 }
+    match flag.deserialize_any(&mut visitor) { Err(Error::TypeMismatch) => 0, _ => 143 }
 }

@@ -58,6 +58,100 @@ pub trait Deserializer: Drop {
         crate::visit::dispatch(self, visitor)
     }
 
+    fn deserialize_bool<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match self.kind() { Kind::Bool => self.deserialize_any(visitor), _ => Err(Error::TypeMismatch) }
+    }
+
+    fn deserialize_str<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match self.kind() { Kind::String => self.deserialize_any(visitor), _ => Err(Error::TypeMismatch) }
+    }
+
+    fn deserialize_string<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match self.kind() { Kind::String => self.deserialize_any(visitor), _ => Err(Error::TypeMismatch) }
+    }
+
+    fn deserialize_unit<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match self.kind() { Kind::Null => self.deserialize_any(visitor), _ => Err(Error::TypeMismatch) }
+    }
+
+    fn deserialize_unit_struct<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match self.kind() { Kind::Null => self.deserialize_any(visitor), _ => Err(Error::TypeMismatch) }
+    }
+
+    fn deserialize_seq<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match self.kind() { Kind::Array => self.deserialize_any(visitor), _ => Err(Error::TypeMismatch) }
+    }
+
+    fn deserialize_map<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match self.kind() { Kind::Object => self.deserialize_any(visitor), _ => Err(Error::TypeMismatch) }
+    }
+
+    fn deserialize_tuple<T, V: crate::Visitor<T>>(&self, len: usize, visitor: &mut V) -> Result<T, Error> {
+        match self.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
+        if self.len() != len { return Err(Error::Index); }
+        self.deserialize_seq(visitor)
+    }
+
+    fn deserialize_tuple_struct<T, V: crate::Visitor<T>>(&self, len: usize, visitor: &mut V) -> Result<T, Error> {
+        self.deserialize_tuple(len, visitor)
+    }
+
+    fn deserialize_struct<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match self.kind() {
+            Kind::Array => self.deserialize_seq(visitor),
+            Kind::Object => self.deserialize_map(visitor),
+            _ => Err(Error::TypeMismatch),
+        }
+    }
+
+    fn deserialize_i8<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match i8::deserialize(self) { Ok(v) => visitor.visit_i8(v), Err(e) => Err(e) }
+    }
+    fn deserialize_i16<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match i16::deserialize(self) { Ok(v) => visitor.visit_i16(v), Err(e) => Err(e) }
+    }
+    fn deserialize_i32<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match i32::deserialize(self) { Ok(v) => visitor.visit_i32(v), Err(e) => Err(e) }
+    }
+    fn deserialize_i64<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match i64::deserialize(self) { Ok(v) => visitor.visit_i64(v), Err(e) => Err(e) }
+    }
+    fn deserialize_i128<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match i128::deserialize(self) { Ok(v) => visitor.visit_i128(v), Err(e) => Err(e) }
+    }
+    fn deserialize_u8<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match u8::deserialize(self) { Ok(v) => visitor.visit_u8(v), Err(e) => Err(e) }
+    }
+    fn deserialize_u16<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match u16::deserialize(self) { Ok(v) => visitor.visit_u16(v), Err(e) => Err(e) }
+    }
+    fn deserialize_u32<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match u32::deserialize(self) { Ok(v) => visitor.visit_u32(v), Err(e) => Err(e) }
+    }
+    fn deserialize_u64<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match u64::deserialize(self) { Ok(v) => visitor.visit_u64(v), Err(e) => Err(e) }
+    }
+    fn deserialize_u128<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match u128::deserialize(self) { Ok(v) => visitor.visit_u128(v), Err(e) => Err(e) }
+    }
+    fn deserialize_f32<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match f32::deserialize(self) { Ok(v) => visitor.visit_f32(v), Err(e) => Err(e) }
+    }
+    fn deserialize_f64<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match f64::deserialize(self) { Ok(v) => visitor.visit_f64(v), Err(e) => Err(e) }
+    }
+    fn deserialize_option<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        match self.kind() {
+            Kind::Null => visitor.visit_none(),
+            Kind::End => Err(Error::Unbalanced),
+            _ => visitor.visit_some(self),
+        }
+    }
+
+    fn deserialize_newtype_struct<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        visitor.visit_newtype_struct(self)
+    }
+
     fn field<const N: usize, T: Deserialize>(&self, key: &[u8; N]) -> Result<T, Error> {
         match self.get(key, N) {
             Ok(v) => T::deserialize(&v),
