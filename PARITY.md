@@ -1,0 +1,38 @@
+# Compatibility with Serde
+
+[Reference source](https://github.com/serde-rs/serde/tree/0233d417233589e5429d6235cacdb93d738d543a/serde_core/src) · [Upstream tests](https://github.com/serde-rs/serde/tree/0233d417233589e5429d6235cacdb93d738d543a/test_suite/tests) · [Build and test](README.md#build-and-test)
+
+## Data model and derives
+
+| Workflow | Ravel checks |
+| --- | --- |
+| Implement serializers, visitors, seeds and collections | [Access](tests/access.rt), [collectors](tests/collect.rt) |
+| Round-trip scalars, wide integers and fixed storage | [Scalars](tests/scalars.rt), [numbers](tests/wide.rt), [document edits](tests/tree.rt) |
+| Derive structs, enum representations and field attributes | [Derives](tests/derive.rt), [tuple and variant shapes](tests/shapes.rt) |
+
+Use ordinary derives for simple types and `record!` to consume Ravel
+attributes. The JSON adapter exercises the same traits on wire input.
+The Raxum path adapter also checks the declared tuple struct width
+before accessing any capture.
+
+## Remaining differences
+
+* Documents and collections have caller-selected capacities. Text and
+  owned decimal tokens hold 128 bytes. Tuple implementations cover
+  through 16 elements. The bounded map and sequence types require
+  copyable elements.
+* Typed decoding produces owned values. Borrow a `ValueRef` to inspect
+  a subtree. Serde's full borrowed lifetime model, allocator-backed
+  standard collections and arbitrary procedural derive combinations
+  are unavailable.
+* The attribute grammar is narrower than Serde's. Defaults use explicit
+  expressions. Flattened maps require disjoint keys. Internally tagged
+  tuple variants are unsupported. Check alias collisions and missing
+  fields at decode time.
+
+## Reproducing the checks
+
+Follow the README for the manifests and any fixtures. The linked Rattle tests
+exercise this port. The Rust links identify the reference behavior. The
+self-hosted compiler's `--unproved` mode compiles these tests without
+verifying source contracts. Run the resulting programs to check behavior.
