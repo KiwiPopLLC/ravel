@@ -207,8 +207,12 @@ macro_rules! record {
         impl $(<$($param: $crate::Serialize),+>)? $crate::Serialize for $name $(<$($param),+>)? {
             fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
                 if let Err(e) = out.serialize_struct() { return Err(e); }
-                $($crate::record!(@write out, self, $field; $($option)*);)*
+                if let Err(e) = self.serialize_fields(out) { return Err(e); }
                 out.end()
+            }
+            fn serialize_fields<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
+                $($crate::record!(@write out, self, $field; $($option)*);)*
+                Ok(())
             }
         }
     };
@@ -219,6 +223,7 @@ macro_rules! record {
                 match input.kind() {
                     $crate::Kind::Object => {},
                     $crate::Kind::Array => {
+                        $($crate::record!(@require_map $($option)*);)*
                         let mut index = 0usize;
                         let record = $name {
                             $($field: $crate::record!(@position input, index, $ty; $($option)*),)*
@@ -228,12 +233,64 @@ macro_rules! record {
                     }
                     _ => return Err($crate::Error::TypeMismatch),
                 }
+                <Self as $crate::Deserialize>::deserialize_flat::<D, Self>(input)
+            }
+
+            fn claims_field(candidate: &$crate::Text) -> Result<bool, $crate::Error> {
+                $($crate::record!(@claim candidate, $field: $ty; $($option)*);)*
+                Ok(false)
+            }
+
+            fn deserialize_flat<D: $crate::Deserializer, Owner: $crate::Deserialize>(input: &D) -> Result<Self, $crate::Error> {
+                match input.kind() { $crate::Kind::Object => {}, _ => return Err($crate::Error::TypeMismatch) }
                 Ok($name {
-                    $($field: $crate::record!(@read input, $field: $ty; $($option)*),)*
+                    $($field: $crate::record!(@flat input, D, Owner, $field: $ty; $($option)*),)*
                 })
             }
         }
     };
+
+    (@flat $input:ident, $d:ident, $owner:ident, $field:ident: $ty:ty; flatten) => {{
+        match <$ty as $crate::Deserialize>::deserialize_flat::<$d, $owner>($input) {
+            Ok(v) => v, Err(e) => return Err(e),
+        }
+    }};
+    (@flat $input:ident, $d:ident, $owner:ident, $field:ident: $ty:ty; $($option:tt)*) => {
+        $crate::record!(@read $input, $field: $ty; $($option)*)
+    };
+
+    (@claim $key:ident, $field:ident: $ty:ty; skip = $init:expr) => { () };
+    (@claim $key:ident, $field:ident: $ty:ty; flatten) => {{
+        match <$ty as $crate::Deserialize>::claims_field($key) {
+            Ok(true) => return Ok(true), Ok(false) => {}, Err(e) => return Err(e),
+        }
+    }};
+    (@claim $key:ident, $field:ident: $ty:ty; rename = $name:literal $(, alias = $alias:literal)* $(, default = $init:expr)?) => {{
+        $crate::record!(@check_name $key, $name);
+        $($crate::record!(@check_name $key, $alias);)*
+    }};
+    (@claim $key:ident, $field:ident: $ty:ty; alias = $first:literal $(, alias = $alias:literal)* $(, default = $init:expr)?) => {{
+        $crate::record!(@check_name $key, core::stringify!($field));
+        $crate::record!(@check_name $key, $first);
+        $($crate::record!(@check_name $key, $alias);)*
+    }};
+    (@claim $key:ident, $field:ident: $ty:ty; $(default = $init:expr)?) => {
+        $crate::record!(@check_name $key, core::stringify!($field))
+    };
+    (@check_name $candidate:ident, $name:expr) => {{
+        let name = $crate::record!(@bytes $name);
+        match $crate::Text::from_bytes(&name.0, name.1) {
+            Ok(t) => if $candidate.same(&t) { return Ok(true); },
+            Err(e) => return Err(e),
+        }
+    }};
+
+    (@require_map flatten) => { return Err($crate::Error::TypeMismatch) };
+    (@require_map $($option:tt)*) => { () };
+    (@position $input:ident, $index:ident, $ty:ty; flatten) => { return Err($crate::Error::TypeMismatch) };
+    (@write $out:ident, $owner:ident, $field:ident; flatten) => {{
+        if let Err(e) = $crate::Serialize::serialize_fields(&$owner.$field, $out) { return Err(e); }
+    }};
 
     // A missing sequence element requires an explicit default, even for Option.
     (@position $input:ident, $index:ident, $ty:ty; skip = $init:expr) => { $init };

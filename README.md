@@ -206,3 +206,19 @@ payloads must have the requested length. Struct payloads accept a map
 or sequence. These are concrete access types over a Ravel deserializer
 and omit Serde's static field and variant name lists. See the
 [custom visitor](tests/access.rt).
+
+### Flattened records
+
+Inside `ravel::record!`, mark a named record or `Map<T, N>` field with
+`#[ravel(flatten)]` to emit its entries directly in the surrounding object.
+A flattened record requires object input. Multiple named records can be
+flattened and nested. Use distinct field names and aliases across the
+records. Overlapping names are not resolved by consumption order.
+
+A flattened map receives keys left over after the outer and nested
+records' names and aliases have been excluded. Put one such map last
+among the flattened fields. Its capacity counts only the remaining
+entries. Key names use the existing 128-byte text limit. The lookup
+scans the schema for each candidate key and allocates no temporary
+document. Scalars and unimplemented custom flattening return
+`Error::TypeMismatch`. See [the round trip](tests/derive.rt).

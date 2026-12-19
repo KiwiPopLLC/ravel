@@ -8,6 +8,8 @@ pub struct App {
 
 
 pub fn test() -> u8 {
+    let flat = flatten();
+    if flat != 0 { return flat; }
     let rc = positional();
     if rc != 0 { return rc; }
     let rc = options();
@@ -107,4 +109,26 @@ fn positional() -> u8 {
     let app: App = match from_value(&doc) { Ok(v) => v, _ => return 198 };
     if !app.active || app.number != -3 { return 199; }
     0
+}
+
+ravel::record! {
+    struct Flat {
+        #[ravel(flatten)]
+        app: App,
+        #[ravel(flatten)]
+        other: ravel::Map<u32, 1>,
+        tail: bool,
+    }
+}
+
+fn flatten() -> u8 {
+    let mut doc = Document::<10, 64>::new();
+    let mut other = ravel::Map::<u32, 1>::new();
+    let key = match ravel::Text::from_bytes(b"extra", 5) { Ok(k) => k, Err(_) => return 183 };
+    if let Err(_) = other.insert(key, 13) { return 184; }
+    let v = Flat { app: App { active: true, number: -5 }, other, tail: false };
+    if let Err(_) = to_value(&v, &mut doc) { return 185; }
+    let back: Flat = match from_value(&doc) { Ok(v) => v, _ => return 186 };
+    if !back.app.active || back.app.number != -5 || back.tail { return 187; }
+    match back.other.get(&key) { Ok(n) => if *n == 13 { 0 } else { 188 }, _ => 189 }
 }

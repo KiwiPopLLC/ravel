@@ -1,6 +1,13 @@
 use crate::{Document, Error, Text, Kind, Optional};
 
 pub trait Deserialize {
+    /// Named fields, including aliases, consumed before a catch-all map.
+    fn claims_field(key: &crate::Text) -> Result<bool, Error> { Ok(false) }
+
+    fn deserialize_flat<D: Deserializer, Owner: Deserialize>(input: &D) -> Result<Self, Error> {
+        Err(Error::TypeMismatch)
+    }
+
     fn missing_field() -> Result<Self, Error> { Err(Error::MissingKey) }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error>;
 }
