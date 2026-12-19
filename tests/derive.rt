@@ -8,6 +8,8 @@ pub struct App {
 
 
 pub fn test() -> u8 {
+    let bare = untagged();
+    if bare != 0 { return bare; }
     let dir = directional();
     if dir != 0 { return dir; }
     let flat = flatten();
@@ -158,4 +160,25 @@ fn directional() -> u8 {
     let seq: Directional = match from_value(&doc) { Ok(v) => v, _ => return 194 };
     if seq.input != 1 || seq.output != 5 || seq.number != 2 { return 195; }
     0
+}
+
+ravel::record! {
+    #[ravel(untagged)]
+    enum Input { Small(u8), Large(u32), Entry { id: u32 }, Pair(u32, bool), Empty }
+}
+
+fn untagged() -> u8 {
+    let mut doc = Document::<12, 64>::new();
+    if let Err(_) = to_value(&Input::Large(4), &mut doc) { return 230; }
+    let first: Result<Input, ravel::Error> = from_value(&doc);
+    match first { Ok(Input::Small(4)) => {}, _ => return 231 }
+    if let Err(_) = to_value(&Input::Entry { id: 9 }, &mut doc) { return 232; }
+    let object: Result<Input, ravel::Error> = from_value(&doc);
+    match object { Ok(Input::Entry { id: 9 }) => {}, _ => return 233 }
+    if let Err(_) = to_value(&Input::Pair(7, false), &mut doc) { return 234; }
+    let pair: Result<Input, ravel::Error> = from_value(&doc);
+    match pair { Ok(Input::Pair(7, false)) => {}, _ => return 235 }
+    if let Err(_) = to_value(&true, &mut doc) { return 236; }
+    let bad: Result<Input, ravel::Error> = from_value(&doc);
+    match bad { Err(ravel::Error::UnknownVariant) => 0, _ => 237 }
 }

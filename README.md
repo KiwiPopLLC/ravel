@@ -235,3 +235,22 @@ the entry when `fn zero(value: &u32) -> bool` returns true. Supply a
 function identifier and put the directional option before rename, aliases
 and defaults. The predicate only runs during serialization. See
 [the directional record tests](tests/derive.rt).
+
+### Untagged enums
+
+Use the container option inside `record!` to try alternatives in declaration
+order. A successful variant serializes as its payload without a wrapper.
+
+```rust
+ravel::record! {
+    #[ravel(untagged)]
+    enum Input { Small(u8), Large(u32), Entry { id: u32 }, Pair(u32, bool), Empty }
+}
+```
+
+Here 4 decodes as Small, 300 as Large, and null as Empty. Named variants
+match objects only. Tuple variants require the exact array length.
+Alternatives read the same immutable document, which can mean repeated
+work for overlapping schemas. If all attempts fail, decoding reports
+`Error::UnknownVariant`. This form applies to the whole enum and does
+not support per-variant options. See [derive tests](tests/derive.rt).

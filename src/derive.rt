@@ -76,6 +76,85 @@ macro_rules! Deserialize {
 
 #[macro_export]
 macro_rules! record {
+    // The input is an immutable view. Failed alternatives leave it intact.
+    (#[ravel(untagged)] $vis:vis enum $name:ident {
+        $($variant:ident $(($($payload:ty),+ $(,)?))? $({ $($field:ident: $ty:ty),* $(,)? })?),+ $(,)?
+    }) => {
+        #[derive(Drop)]
+        $vis enum $name { $($variant $(($($payload),+))? $({ $($field: $ty),* })?,)+ }
+        impl $crate::Serialize for $name {
+            fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
+                $($crate::record!(@bare_write self, out, $name, $variant
+                    $(($($payload),+))? $({ $($field: $ty),* })?);)+
+                Err($crate::Error::UnknownVariant)
+            }
+        }
+        impl $crate::Deserialize for $name {
+            fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
+                $($crate::record!(@bare_read input, $name, $variant
+                    $(($($payload),+))? $({ $($field: $ty),* })?);)+
+                Err($crate::Error::UnknownVariant)
+            }
+        }
+    };
+    (@bare_write $v:ident, $out:ident, $name:ident, $variant:ident) => {
+        if let $name::$variant = $v { return $out.serialize_unit(); }
+    };
+    (@bare_read $input:ident, $name:ident, $variant:ident) => {
+        if let $crate::Kind::Null = $input.kind() { return Ok($name::$variant); }
+    };
+    (@bare_write $v:ident, $out:ident, $name:ident, $variant:ident ($ty:ty)) => {
+        if let $name::$variant(value) = $v { return $crate::Serialize::serialize(value, $out); }
+    };
+    (@bare_read $input:ident, $name:ident, $variant:ident ($ty:ty)) => {
+        if let Ok(value) = <$ty as $crate::Deserialize>::deserialize($input) {
+            return Ok($name::$variant(value));
+        }
+    };
+    (@bare_write $v:ident, $out:ident, $name:ident, $variant:ident ($first:ty, $($rest:ty),+)) => {
+        $crate::record!(@zip [@bare_tuple_write $v, $out, $name, $variant] ($first, $($rest),+));
+    };
+    (@bare_read $input:ident, $name:ident, $variant:ident ($first:ty, $($rest:ty),+)) => {
+        $crate::record!(@zip [@bare_tuple_read $input, $name, $variant] ($first, $($rest),+));
+    };
+    (@bare_tuple_write $v:ident, $out:ident, $name:ident, $variant:ident [$($binding:ident: $ty:ty,)+]) => {
+        if let $name::$variant($($binding),+) = $v {
+            if let Err(err) = $out.serialize_tuple() { return Err(err); }
+            $(if let Err(err) = $out.serialize_element($binding) { return Err(err); })+
+            return $out.end();
+        }
+    };
+    (@bare_tuple_read $input:ident, $name:ident, $variant:ident [$($binding:ident: $ty:ty,)+]) => {
+        if let Ok(($($binding,)+)) = <($($ty,)+) as $crate::Deserialize>::deserialize($input) {
+            return Ok($name::$variant($($binding),+));
+        }
+    };
+    (@bare_write $v:ident, $out:ident, $name:ident, $variant:ident { $($field:ident: $ty:ty),* }) => {
+        if let $name::$variant { $($field,)* } = $v {
+            if let Err(e) = $out.serialize_struct() { return Err(e); }
+            $(
+                let key = $crate::record!(@bytes core::stringify!($field));
+                if let Err(e) = $out.serialize_str(&key.0, key.1) { return Err(e); }
+                if let Err(e) = $out.serialize_element($field) { return Err(e); }
+            )*
+            return $out.end();
+        }
+    };
+    (@bare_read $input:ident, $name:ident, $variant:ident { $($field:ident: $ty:ty),* }) => {
+        if let $crate::Kind::Object = $input.kind() {
+            if let ($(Ok($field),)*) = ($({
+                let key = $crate::record!(@bytes core::stringify!($field));
+                match $input.get(&key.0, key.1) {
+                    Ok(item) => <$ty as $crate::Deserialize>::deserialize(&item),
+                    Err($crate::Error::MissingKey) => <$ty as $crate::Deserialize>::missing_field(),
+                    Err(e) => Err(e),
+                }
+            },)*) {
+                return Ok($name::$variant { $($field,)* });
+            }
+        }
+    };
+
     // Pair tuple field types with local bindings for the variant pattern.
     (@zip [$($action:tt)*] ($($ty:ty),+)) => {
         $crate::record!(@zip [$($action)*] [] [a b c d e f g h i j k l m n o p] $($ty,)+);
