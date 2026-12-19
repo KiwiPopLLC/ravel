@@ -346,8 +346,40 @@ for user 1. External, internal, adjacent and untagged enums support the
 field rule. Tag and content keys stay literal. Tuple elements and nested
 types retain their own representations. A field renamed to the internal
 tag produces `Error::DuplicateKey` during encoding and decoding. Serde can
-diagnose this at derive time. Per-variant and individual variant field
-overrides remain unsupported.
+diagnose this at derive time. The same check covers field aliases that
+conflict with the internal tag.
+
+### Enum overrides and input aliases
+
+Inside `record!`, use separate attributes in this order on each variant.
+All three are optional. Repeat `alias` for additional accepted names.
+
+```rust
+ravel::record! {
+    #[ravel(tag = "action", rename_all_fields = "camelCase")]
+    enum Action {
+        #[ravel(rename = "edit")]
+        #[ravel(alias = "update")]
+        #[ravel(rename_all = "kebab-case")]
+        EditUser {
+            #[ravel(alias = "uid")]
+            user_id: u8,
+            #[ravel(rename = "active")]
+            is_active: bool,
+        },
+    }
+}
+```
+
+For example, `{"action":"update","uid":2,"active":true}` encodes back
+as `{"action":"edit","user-id":2,"active":true}`. A field's explicit
+`rename` wins over the variant's `rename_all`, which wins over the enum's
+`rename_all_fields`. Aliases are literal input names. Supplying both
+`uid` and `user-id` gives `Error::DuplicateKey`. For untagged enums the
+decoder can try the next variant. The attribute syntax is more limited
+than Serde's. Use one option per attribute in the order shown, with
+field renames before field aliases. Direction-specific enum renames,
+skipping and custom defaults on variant fields are unsupported.
 
 ### Binary values
 
