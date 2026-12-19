@@ -254,3 +254,23 @@ Alternatives read the same immutable document, which can mean repeated
 work for overlapping schemas. If all attempts fail, decoding reports
 `Error::UnknownVariant`. This form applies to the whole enum and does
 not support per-variant options. See [derive tests](tests/derive.rt).
+
+### Tagged enums
+
+```rust
+ravel::record! {
+    #[ravel(tag = "type", content = "data")]
+    enum Event { End, Id(u8), Pair(u8, bool), Open { id: u8 } }
+}
+```
+
+Adjacent tagging encodes a discriminator and a sibling payload. Unit
+variants omit the payload. An explicit null also decodes as a unit.
+Two-element inputs can supply the tag and payload positionally.
+For internal tagging use `#[ravel(tag = "type")]` with unit or named
+variants. The tag shares the object with the named fields. Internal
+newtypes and tuples, numeric tags and per-variant options are unsupported.
+
+Object field order is immaterial. Duplicate tags and conflicting schema
+keys return errors at runtime. Missing newtype content uses the wrapped
+type's missing-field policy. See [shape tests](tests/shapes.rt).
