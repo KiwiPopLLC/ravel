@@ -10,6 +10,17 @@ macro_rules! tuple {
                 out.end()
             }
         }
+        impl<'de, const Nodes: usize, const Bytes: usize,
+            $($ty: crate::BorrowDeserialize<'de, Nodes, Bytes> + Drop),+>
+            crate::BorrowDeserialize<'de, Nodes, Bytes> for ($($ty,)+) {
+            fn borrow_deserialize(input: &crate::ValueRef<'de, Nodes, Bytes>) -> Result<Self, crate::PathError> {
+                if !input.is_array() { return Err(input.path_error(Error::TypeMismatch)); }
+                if input.len() != $len { return Err(input.path_error(Error::Index)); }
+                Ok(($(match input.borrowed_element::<$ty>($index) {
+                    Ok(value) => value, Err(e) => return Err(e),
+                },)+))
+            }
+        }
         impl<$($ty: Deserialize + Drop),+> Deserialize for ($($ty,)+) {
             fn deserialize<In: Deserializer>(input: &In) -> Result<Self, Error> {
                 match input.tuple_len() {

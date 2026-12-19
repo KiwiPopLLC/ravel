@@ -1,0 +1,31 @@
+use ravel::{BorrowDeserialize, BorrowedStr, Document, Error, Optional, Serialize, Serializer, from_value_borrowed};
+
+#[derive(BorrowDeserialize, Serialize, Drop)]
+struct Item<S> { title: S, note: Optional<S>, count: u8 }
+
+pub fn run() -> u8 {
+    let mut doc = Document::<16, 256>::new();
+    let data = [97u8; 200];
+    if let Err(_) = doc.serialize_map() { return 201; }
+    if let Err(_) = doc.serialize_str(b"title", 5) { return 202; }
+    if let Err(_) = doc.serialize_str(&data, 200) { return 203; }
+    if let Err(_) = doc.serialize_str(b"count", 5) { return 204; }
+    if let Err(_) = doc.serialize_u8(3) { return 205; }
+    if let Err(_) = doc.end() { return 206; }
+    let item: Item<BorrowedStr<'_, 256>> = match from_value_borrowed(&doc) {
+        Ok(v) => v, Err(_) => return 207,
+    };
+    if !item.title.equals(&data, 200) || item.count != 3 { return 208; }
+    if let Optional::Some(_) = item.note { return 209; }
+    match item.title.byte(200) { Err(Error::Index) => {}, _ => return 210 }
+    let mut small = [3u8; 2];
+    match item.title.copy_to(&mut small) { Err(Error::Capacity) => {}, _ => return 211 }
+    if small[0] != 3 { return 212; }
+    let mut copy = Document::<16, 256>::new();
+    if let Err(_) = ravel::to_value(&item, &mut copy) { return 213; }
+    let root = match copy.root() { Ok(v) => v, _ => return 214 };
+    match root.borrowed_field::<BorrowedStr<'_, 256>>("title") {
+        Ok(v) => if !v.equals(&data, 200) { return 215; }, _ => return 216,
+    }
+    0
+}

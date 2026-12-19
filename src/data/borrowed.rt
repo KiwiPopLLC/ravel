@@ -1,0 +1,170 @@
+//! Typed views live for the document borrow, independent of the cursor.
+use super::{Document, ValueRef, PathError};
+use crate::{Error, Optional, Deserialize, Serialize, Serializer};
+
+pub trait BorrowDeserialize<'de, const E: usize, const B: usize> {
+    fn borrow_deserialize(input: &ValueRef<'de, E, B>) -> Result<Self, PathError>;
+    fn missing(input: &ValueRef<'de, E, B>) -> Result<Self, PathError> {
+        Err(input.path_error(Error::MissingKey))
+    }
+}
+
+pub fn from_value_borrowed<'de, T: BorrowDeserialize<'de, E, B>, const E: usize, const B: usize>(
+    doc: &'de Document<E, B>,
+) -> Result<T, PathError> {
+    match doc.root() {
+        Ok(value) => T::borrow_deserialize(&value),
+        Err(e) => Err(doc.failure(E, e)),
+    }
+}
+
+impl<'de, const E: usize, const B: usize> ValueRef<'de, E, B> {
+    pub fn path_error(&self, error: Error) -> PathError { self.doc.failure(self.index, error) }
+
+    pub fn deserialize_borrowed<T: BorrowDeserialize<'de, E, B>>(&self) -> Result<T, PathError> {
+        T::borrow_deserialize(self)
+    }
+
+    pub fn borrowed_field<T: BorrowDeserialize<'de, E, B>>(&self, name: &str) -> Result<T, PathError> {
+        let mut bytes = [0u8; 128];
+        if name.len() > 128 { return Err(self.path_error(Error::Capacity)); }
+        let mut i = 0usize;
+        while i < name.len() { bytes[i] = name.as_bytes()[i]; i += 1; }
+        match self.get(&bytes, name.len()) {
+            Ok(v) => T::borrow_deserialize(&v),
+            Err(Error::MissingKey) => T::missing(self),
+            Err(e) => Err(self.path_error(e)),
+        }
+    }
+
+    pub fn borrowed_element<T: BorrowDeserialize<'de, E, B>>(&self, i: usize) -> Result<T, PathError> {
+        match self.get_index(i) {
+            Ok(v) => T::borrow_deserialize(&v),
+            Err(e) => Err(self.path_error(e)),
+        }
+    }
+}
+
+macro_rules! view {
+    ($name:ident, $access:ident, $serialize:ident) => {
+        #[derive(Copy, Drop)]
+        pub struct $name<'de, const B: usize> { bytes: &'de [u8; B], start: usize, len: usize }
+
+        impl<'de, const B: usize> $name<'de, B> {
+            pub fn len(&self) -> usize { self.len }
+            pub fn is_empty(&self) -> bool { self.len == 0 }
+            pub fn byte(&self, index: usize) -> Result<u8, Error> {
+                if index >= self.len { return Err(Error::Index); }
+                Ok(self.bytes[self.start + index])
+            }
+            pub fn equals<const N: usize>(&self, other: &[u8; N], len: usize) -> bool {
+                if len != self.len || len > N { return false; }
+                let mut i = 0usize;
+                while i < len {
+                    if self.bytes[self.start + i] != other[i] { return false; }
+                    i += 1;
+                }
+                true
+            }
+            pub fn copy_to<const N: usize>(&self, out: &mut [u8; N]) -> Result<usize, Error> {
+                if self.len > N { return Err(Error::Capacity); }
+                let mut i = 0usize;
+                while i < self.len { out[i] = self.bytes[self.start + i]; i += 1; }
+                Ok(self.len)
+            }
+        }
+
+        impl<'de, const E: usize, const B: usize> ValueRef<'de, E, B> {
+            pub fn $access(&self) -> Result<$name<'de, B>, Error> {
+                if !self.is_string() { return Err(Error::TypeMismatch); }
+                let n = self.node();
+                Ok($name { bytes: &self.doc.bytes, start: n.start, len: n.len })
+            }
+        }
+
+        impl<'de, const E: usize, const B: usize> BorrowDeserialize<'de, E, B> for $name<'de, B> {
+            fn borrow_deserialize(input: &ValueRef<'de, E, B>) -> Result<Self, PathError> {
+                match input.$access() { Ok(v) => Ok(v), Err(e) => Err(input.path_error(e)) }
+            }
+        }
+        impl<'de, const B: usize> Serialize for $name<'de, B> {
+            fn serialize<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
+                if self.start == 0 { return out.$serialize(self.bytes, self.len); }
+                let mut buf = [0u8; B];
+                match self.copy_to(&mut buf) { Ok(n) => out.$serialize(&buf, n), Err(e) => Err(e) }
+            }
+        }
+    };
+}
+
+view!(BorrowedStr, as_borrowed_str, serialize_str);
+view!(BorrowedBytes, as_borrowed_bytes, serialize_bytes);
+
+impl<'de, const E: usize, const B: usize> BorrowDeserialize<'de, E, B> for ValueRef<'de, E, B> {
+    fn borrow_deserialize(input: &ValueRef<'de, E, B>) -> Result<Self, PathError> { Ok(*input) }
+}
+
+impl<'de, const E: usize, const B: usize, T: BorrowDeserialize<'de, E, B>>
+    BorrowDeserialize<'de, E, B> for Optional<T> {
+    fn missing(input: &ValueRef<'de, E, B>) -> Result<Self, PathError> { Ok(Optional::None) }
+    fn borrow_deserialize(input: &ValueRef<'de, E, B>) -> Result<Self, PathError> {
+        if input.is_null() { return Ok(Optional::None); }
+        match T::borrow_deserialize(input) {
+            Ok(v) => Ok(Optional::Some(v)), Err(e) => Err(e),
+        }
+    }
+}
+
+#[derive(Drop)]
+pub struct Owned<T>(pub T);
+impl<T: Serialize> Serialize for Owned<T> {
+    fn serialize<S: Serializer>(&self, out: &mut S) -> Result<(), Error> { self.0.serialize(out) }
+}
+impl<'de, const E: usize, const B: usize, T: Deserialize> BorrowDeserialize<'de, E, B> for Owned<T> {
+    fn borrow_deserialize(input: &ValueRef<'de, E, B>) -> Result<Self, PathError> {
+        match T::deserialize(input) { Ok(v) => Ok(Owned(v)), Err(e) => Err(input.path_error(e)) }
+    }
+}
+
+macro_rules! scalar {
+    ($($ty:ty),+) => {
+        $(impl<'de, const E: usize, const B: usize> BorrowDeserialize<'de, E, B> for $ty {
+            fn borrow_deserialize(input: &ValueRef<'de, E, B>) -> Result<Self, PathError> {
+                match Self::deserialize(input) { Ok(v) => Ok(v), Err(e) => Err(input.path_error(e)) }
+            }
+        })+
+    };
+}
+scalar!(bool, u8, i8, u16, i16, u32, i32, u64, i64, u128, i128, usize, isize,
+    f32, f64, char, crate::Decimal, crate::Text, crate::IgnoredAny, ());
+
+impl<'de, const E: usize, const B: usize, T: BorrowDeserialize<'de, E, B> + core::Copy,
+    const N: usize> BorrowDeserialize<'de, E, B> for crate::Sequence<T, N> {
+    fn borrow_deserialize(input: &ValueRef<'de, E, B>) -> Result<Self, PathError> {
+        let mut iter = match input.as_array() { Ok(v) => v, Err(e) => return Err(input.path_error(e)) };
+        if input.len() > N { return Err(input.path_error(Error::Capacity)); }
+        let mut values = Self::new();
+        while iter.has_next() {
+            let item = match iter.next() { Ok(v) => v, Err(e) => return Err(input.path_error(e)) };
+            let value = match T::borrow_deserialize(&item) { Ok(v) => v, Err(e) => return Err(e) };
+            if let Err(e) = values.push(value) { return Err(item.path_error(e)); }
+        }
+        Ok(values)
+    }
+}
+
+impl<'de, const E: usize, const B: usize, T: BorrowDeserialize<'de, E, B> + core::Copy,
+    const N: usize> BorrowDeserialize<'de, E, B> for crate::Map<T, N> {
+    fn borrow_deserialize(input: &ValueRef<'de, E, B>) -> Result<Self, PathError> {
+        let mut iter = match input.as_object() { Ok(v) => v, Err(e) => return Err(input.path_error(e)) };
+        if input.len() > N { return Err(input.path_error(Error::Capacity)); }
+        let mut values = Self::new();
+        while iter.has_next() {
+            let pair = match iter.next() { Ok(v) => v, Err(e) => return Err(input.path_error(e)) };
+            let key = match pair.0.as_str() { Ok(v) => v, Err(e) => return Err(pair.0.path_error(e)) };
+            let value = match T::borrow_deserialize(&pair.1) { Ok(v) => v, Err(e) => return Err(e) };
+            if let Err(e) = values.insert(key, value) { return Err(pair.0.path_error(e)); }
+        }
+        Ok(values)
+    }
+}

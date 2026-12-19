@@ -206,3 +206,4 @@ mod derive;
 
 mod tuples;
 pub use data::{from_value_with_path, PathError, Path};
+pub use data::{BorrowDeserialize, BorrowedStr, BorrowedBytes, Owned, from_value_borrowed};

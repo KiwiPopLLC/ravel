@@ -128,7 +128,41 @@ numbers remain limited by the document's byte capacity.
 
 For linear scans use `children()`, which yields array elements or alternating object keys and values, skipping entire subtrees in constant time. Indexed lookup scans preceding entries, so repeated indexed reads, including typed collection decoding, can take quadratic time. Serialize a view directly to copy or re-encode just that subtree without recursion.
 
-Typed fields own their decoded data. Automatic borrowing into typed fields remains open. Machine-sized integers assume the x86-64 test target.
+### Borrow typed fields
+
+`from_value` produces owned values. To keep references into the document,
+derive `BorrowDeserialize` and choose a type parameter for each borrowed
+field type. The capacity in `BorrowedStr` is the document byte capacity.
+
+```rust
+use ravel::{BorrowDeserialize, BorrowedStr, Document, Optional, PathError, from_value_borrowed};
+
+#[derive(BorrowDeserialize, Drop)]
+struct Item<T> { title: T, note: Optional<T>, count: u8 }
+
+fn read<'a>(doc: &'a Document<16, 256>) -> Result<Item<BorrowedStr<'a, 256>>, PathError> {
+    from_value_borrowed(doc)
+}
+```
+
+`BorrowedStr` and `BorrowedBytes` both read a document string without
+copying its contents. Use `len`, `byte`, `equals` and `copy_to` to inspect
+it. Byte indices refer to decoded UTF-8. Serialization emits a string
+for `BorrowedStr` and uses `serialize_bytes` for `BorrowedBytes`. When a
+payload starts at a nonzero offset, serialization uses a temporary buffer
+of the document's byte capacity. Keep the document unchanged until the
+last use of each borrow.
+
+The derive accepts plain named structs as objects or positional arrays.
+Missing optional object fields and nulls decode to `Optional::None`.
+Use tuples, `Sequence`, `Map`, a nested borrowed struct, or `ValueRef` as a
+field type. Collections still require Copy items and maps own their Text
+keys. Wrap an existing owned decoder in `Owned<T>` to mix the two APIs.
+An owned decoder's error path stops at the wrapper. Use
+`value.deserialize_borrowed()` for subtrees or `as_borrowed_str()` and
+`as_borrowed_bytes()` for individual strings. See [tests](tests/borrowed.rt).
+
+Machine-sized integers assume the x86-64 test target.
 
 ## Original object API
 

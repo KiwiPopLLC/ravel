@@ -44,10 +44,12 @@ array-only sequence access and treat only null as absent.
   owned decimal tokens hold 128 bytes. Tuple implementations cover
   through 16 elements. The bounded map and sequence types require
   copyable elements.
-* Typed decoding produces owned values. Borrow a `ValueRef` to inspect
-  a subtree. Serde's full borrowed lifetime model, allocator-backed
-  standard collections and arbitrary procedural derive combinations
-  are unavailable.
+* [Borrowed decoding](tests/borrowed.rt) uses a separate
+  `BorrowDeserialize` trait tied to the document lifetime. Its derive
+  supports plain named structs. It does not implement the full attribute
+  grammar or Serde's generic deserializer lifetime model. Four compiler
+  checks rejected returning a local borrow, clearing, taking and reparsing
+  a document while a typed view remained live.
 * The attribute grammar is narrower than Serde's. Defaults use explicit
   expressions. Flattened maps require disjoint keys. Internally tagged
   tuple variants are unsupported. Check alias collisions and missing

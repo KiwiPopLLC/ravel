@@ -43,7 +43,7 @@ impl PathError {
 }
 
 impl<const E: usize, const B: usize> Document<E, B> {
-    fn failure(&self, target: usize, error: Error) -> PathError {
+    pub(super) fn failure(&self, target: usize, error: Error) -> PathError {
         let mut path = Path::new();
         if target >= self.count { return PathError { error, path, start: 0, end: 0 }; }
         let mut at = 0usize;

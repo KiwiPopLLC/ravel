@@ -875,12 +875,12 @@ macro_rules! record {
 
     (@serialize $rule:tt $name:ident $(<$($param:ident),+>)? $(($field:ident) [$($option:tt)*])*) => {
         impl $(<$($param: $crate::Serialize),+>)? $crate::Serialize for $name $(<$($param),+>)? {
-            fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
+            fn serialize<__RavelSerializer: $crate::Serializer>(&self, out: &mut __RavelSerializer) -> Result<(), $crate::Error> {
                 if let Err(e) = out.serialize_struct() { return Err(e); }
                 if let Err(e) = self.serialize_fields(out) { return Err(e); }
                 out.end()
             }
-            fn serialize_fields<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
+            fn serialize_fields<__RavelSerializer: $crate::Serializer>(&self, out: &mut __RavelSerializer) -> Result<(), $crate::Error> {
                 $($crate::record!(@apply $rule [@write out, self, $field;] $field; $($option)*);)*
                 Ok(())
             }
@@ -1156,4 +1156,31 @@ macro_rules! record {
         }
         (bytes, len)
     }};
+}
+
+/// Use type parameters for fields which borrow the document.
+#[macro_export]
+macro_rules! BorrowDeserialize {
+    derive() ($vis:vis struct $name:ident $(<$($param:ident),+>)? { $($fv:vis $field:ident: $ty:ty),* $(,)? }) => {
+        impl<'de, const Nodes: usize, const Bytes: usize
+            $(, $($param: $crate::BorrowDeserialize<'de, Nodes, Bytes> + Drop),+)?>
+            $crate::BorrowDeserialize<'de, Nodes, Bytes> for $name $(<$($param),+>)? {
+            fn borrow_deserialize(input: &$crate::ValueRef<'de, Nodes, Bytes>) -> Result<Self, $crate::PathError> {
+                if input.is_array() {
+                    let mut index = 0usize;
+                    let record = $name {
+                        $($field: match input.borrowed_element::<$ty>(index) {
+                            Ok(v) => { index += 1; v }, Err(e) => return Err(e),
+                        },)*
+                    };
+                    if index != input.len() { return Err(input.path_error($crate::Error::Index)); }
+                    return Ok(record);
+                }
+                if !input.is_object() { return Err(input.path_error($crate::Error::TypeMismatch)); }
+                Ok($name { $($field: match input.borrowed_field::<$ty>(core::stringify!($field)) {
+                    Ok(v) => v, Err(e) => return Err(e),
+                },)* })
+            }
+        }
+    };
 }

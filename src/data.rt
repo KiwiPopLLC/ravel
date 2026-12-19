@@ -139,7 +139,7 @@ impl<const E: usize, const B: usize> Serializer for Document<E, B> {
     }
 }
 
-#[derive(Copy)]
+#[derive(Copy, Drop)]
 pub struct ValueRef<'a, const E: usize, const B: usize> {
     doc: &'a Document<E, B>,
     index: usize,
@@ -573,3 +573,6 @@ impl<'a, const E: usize, const B: usize> Slot<'a, E, B> {
 
 mod path;
 pub use path::{from_value_with_path, PathError, Path};
+
+mod borrowed;
+pub use borrowed::{BorrowDeserialize, BorrowedStr, BorrowedBytes, Owned, from_value_borrowed};
