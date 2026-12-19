@@ -1,0 +1,144 @@
+#![dialect(Rust)]
+//! Shared wire names and single-pass object dispatch for generated codecs.
+use crate::{Deserializer, Error, Kind, Text};
+
+#[derive(Clone, Copy)]
+pub struct Names {
+    pub strict: bool,
+    style: &'static str,
+}
+
+impl Names {
+    pub fn new() -> Self { Names { strict: false, style: "" } }
+
+    pub fn rename_all(&mut self, style: &'static str) -> Result<(), Error> {
+        if style != "camelCase" && style != "PascalCase" && style != "lowercase"
+            && style != "UPPERCASE" && style != "snake_case" && style != "SCREAMING_SNAKE_CASE"
+            && style != "kebab-case" && style != "SCREAMING-KEBAB-CASE" {
+            return Err(Error::InvalidSchema);
+        }
+        self.style = style;
+        Ok(())
+    }
+
+    // Serde treats fields as snake_case and unit variants as PascalCase.
+    pub fn convert(&self, name: &str, variant: bool) -> Result<Text, Error> {
+        let s = self.style;
+        let camel = s == "camelCase";
+        let pascal = s == "PascalCase";
+        let kebab = s == "kebab-case" || s == "SCREAMING-KEBAB-CASE";
+        let split = kebab || s == "snake_case" || s == "SCREAMING_SNAKE_CASE";
+        let upper = s == "UPPERCASE" || s == "SCREAMING_SNAKE_CASE" || s == "SCREAMING-KEBAB-CASE";
+        let mut out = [0u8; 128];
+        let mut len = 0usize;
+        let mut capitalize = !variant && (camel || pascal);
+        let mut i = 0usize;
+        while i < name.len() {
+            let mut ch = name.as_bytes()[i];
+            let big = ch >= b'A' && ch <= b'Z';
+            if !variant && (camel || pascal) && ch == b'_' {
+                capitalize = true;
+            } else {
+                if variant && split && i != 0 && big {
+                    if len >= 128 { return Err(Error::Capacity); }
+                    out[len] = if kebab { b'-' } else { b'_' };
+                    len += 1;
+                }
+                if !variant && kebab && ch == b'_' { ch = b'-'; }
+                if (capitalize || upper) && ch >= b'a' && ch <= b'z' { ch -= 32; }
+                if (variant && (s == "lowercase" || (split && !upper))) || (camel && len == 0) {
+                    if ch >= b'A' && ch <= b'Z' { ch += 32; }
+                }
+                if len >= 128 { return Err(Error::Capacity); }
+                out[len] = ch;
+                len += 1;
+                capitalize = false;
+            }
+            i += 1;
+        }
+        Text::from_bytes(&out, len)
+    }
+}
+
+pub struct FieldSpec {
+    pub name: Text,
+    alias: Option<Text>,
+    pub skip: bool,
+    pub omit_none: bool,
+}
+
+impl FieldSpec {
+    pub fn new(name: Text) -> Self {
+        FieldSpec { name, alias: None, skip: false, omit_none: false }
+    }
+    pub fn alias(&mut self, name: Text) -> Result<(), Error> {
+        if self.alias.is_some() { return Err(Error::InvalidSchema); }
+        self.alias = Some(name);
+        Ok(())
+    }
+    pub fn omit(&mut self, predicate: &str) -> Result<(), Error> {
+        if predicate != "Option::is_none" && predicate != "Optional::is_none" {
+            return Err(Error::InvalidSchema);
+        }
+        self.omit_none = true;
+        Ok(())
+    }
+    fn accepts(&self, key: &Text) -> bool {
+        if self.skip { return false; }
+        if self.name.same(key) { return true; }
+        match &self.alias { Some(alias) => alias.same(key), None => false }
+    }
+}
+
+pub struct Fields<D, const N: usize> { slots: [Option<D>; N], next: usize }
+
+impl<D, const N: usize> Fields<D, N> {
+    pub fn failure(&self, err: Error, specs: &[FieldSpec; N], detailed: bool) -> Error {
+        if !detailed || self.next == 0 || self.next > N { return err; }
+        err.at_field(specs[self.next - 1].name)
+    }
+    pub fn take(&mut self) -> Option<D> {
+        let i = self.next;
+        if i >= N { return None; }
+        self.next += 1;
+        self.slots[i].take()
+    }
+}
+
+/// The array length is inferred from the declared fields, independent of input size.
+pub fn read_fields<D: Deserializer, const N: usize>(
+    input: &D, specs: &[FieldSpec; N], strict: bool,
+) -> Result<Fields<D, N>, Error> {
+    match input.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
+    let mut result = Fields { slots: core::array::from_fn(|_| None), next: 0 };
+    let mut pos = 0usize;
+    let mut i = 0usize;
+    while i < input.len() {
+        let (key, value) = match input.next_pair(&mut pos) { Ok(pair) => pair, Err(e) => return Err(e) };
+        i += 1;
+        let name = match key.as_str() {
+            Ok(k) => k,
+            Err(Error::Capacity) if !strict => continue,
+            Err(e) => return Err(e),
+        };
+        let mut j = 0usize;
+        let mut found = N;
+        while j < N {
+            if specs[j].accepts(&name) {
+                if found != N { return Err(Error::InvalidSchema); }
+                found = j;
+            }
+            j += 1;
+        }
+        if found == N {
+            if strict { return Err(Error::UnknownField(name)); }
+        } else {
+            if result.slots[found].is_some() {
+                if input.detailed() { return Err(Error::DuplicateKey.at_field(name)); }
+                return Err(Error::DuplicateKey);
+            }
+            result.slots[found] = Some(value);
+        }
+    }
+    Ok(result)
+}

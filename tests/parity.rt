@@ -1,0 +1,84 @@
+#![dialect(Rust)]
+use ravel::{Deserialize, Deserializer, Document, Error, Map, Names, Optional, Sequence,
+    Serialize, Set, StringBuf, Text, from_value, to_value};
+
+#[derive(Serialize, Deserialize)]
+#[ravel(deny_unknown_fields, rename_all = "camelCase")]
+struct Grant {
+    client_id: Text,
+    redirect_uris: Sequence<StringBuf<160>, 2>,
+    credential_config: Optional<Text>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[ravel(rename_all = "snake_case")]
+enum Mode { Shadow, LiveMode }
+
+#[derive(Serialize, Deserialize)]
+#[ravel(default)]
+struct Defaults {
+    mode_id: u32,
+    #[ravel(default = true)]
+    enabled: bool,
+}
+
+impl Default for Defaults {
+    fn default() -> Self { Defaults { mode_id: 7, enabled: false } }
+}
+
+fn names(style: &'static str, expected: &str) -> bool {
+    let mut rule = Names::new();
+    if let Err(_) = rule.rename_all(style) { return false; }
+    let name = match rule.convert("client_id", false) { Ok(v) => v, Err(_) => return false };
+    let key = match Names::new().convert(expected, false) { Ok(v) => v, Err(_) => return false };
+    name.same(&key)
+}
+
+fn records() -> u8 {
+    if !names("camelCase", "clientId") || !names("PascalCase", "ClientId") { return 201; }
+    if !names("UPPERCASE", "CLIENT_ID") || !names("kebab-case", "client-id") { return 202; }
+    if !names("SCREAMING_SNAKE_CASE", "CLIENT_ID") || !names("lowercase", "client_id") { return 203; }
+    let mut doc = Document::<16, 256>::new();
+    let key = match Text::from_bytes(b"key", 3) { Ok(v) => v, Err(_) => return 204 };
+    let grant = Grant { client_id: key, redirect_uris: Sequence::new(), credential_config: Optional::None };
+    if let Err(_) = to_value(&grant, &mut doc) { return 205; }
+    let root = match doc.root() { Ok(v) => v, Err(_) => return 206 };
+    if let Err(_) = root.get(b"clientId", 8) { return 207; }
+    if let Err(_) = root.get(b"redirectUris", 12) { return 208; }
+    let back: Grant = match root.decode() { Ok(v) => v, Err(_) => return 209 };
+    if !back.client_id.same(&key) { return 210; }
+    if let Err(_) = to_value(&Mode::LiveMode, &mut doc) { return 211; }
+    match doc.root() { Ok(v) => if !v.equals(b"live_mode", 9) { return 212; }, _ => return 213 }
+    let mode: Result<Mode, Error> = from_value(&doc);
+    match mode { Ok(Mode::LiveMode) => {}, _ => return 214 }
+    if let Err(_) = to_value(&Map::<u32, 1>::new(), &mut doc) { return 215; }
+    let result: Result<Defaults, Error> = from_value(&doc);
+    match result { Ok(Defaults { mode_id: 7, enabled: true }) => 0, _ => 216 }
+}
+
+pub fn run() -> u8 {
+    let code = records();
+    if code != 0 { return code; }
+    let mut doc = Document::<16, 256>::new();
+    let bytes = [b'x'; 129];
+    let big = match StringBuf::<129>::from_bytes(&bytes, 129) { Ok(v) => v, Err(_) => return 217 };
+    if let Err(_) = to_value(&big, &mut doc) { return 218; }
+    let narrow: Result<StringBuf<128>, Error> = from_value(&doc);
+    match narrow { Err(Error::Capacity) => {}, _ => return 219 }
+    let wide: Result<StringBuf<129>, Error> = from_value(&doc);
+    match wide { Ok(v) => if v.len() != 129 { return 220; }, _ => return 221 }
+    if let Ok(_) = StringBuf::<2>::from_bytes(&[195u8], 1) { return 222; }
+    if let Err(_) = to_value(&[1i32, 1, 2], &mut doc) { return 223; }
+    let set: Set<i32, 2> = match from_value(&doc) { Ok(v) => v, Err(_) => return 224 };
+    if set.len() != 2 || !set.contains(&2i32) { return 225; }
+    let array: Result<[i32; 3], Error> = from_value(&doc);
+    match array { Ok(v) => if v[2] != 2 { return 226; }, _ => return 227 }
+    let invalid: Result<[i32; 2], Error> = from_value(&doc);
+    match invalid { Err(Error::Index) => {}, _ => return 228 }
+    let key = match Text::from_bytes(b"x", 1) { Ok(v) => v, Err(_) => return 229 };
+    let mut map = Map::<Set<i32, 2>, 1>::new();
+    if let Err(_) = map.set(key, set) { return 230; }
+    if let Err(_) = to_value(&map, &mut doc) { return 231; }
+    let copy: Map<Set<i32, 2>, 1> = match from_value(&doc) { Ok(v) => v, Err(_) => return 232 };
+    match copy.entry(0) { Ok(pair) => if pair.1.contains(&1i32) { 0 } else { 233 }, _ => 234 }
+}
