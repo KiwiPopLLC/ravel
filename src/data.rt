@@ -101,6 +101,19 @@ impl<const E: usize, const B: usize> Serializer for Document<E, B> {
         self.append(Kind::Bool, if value { 1 } else { 0 }, 0)
     }
 
+    fn serialize_text(&mut self, text: &str) -> Result<(), Error> {
+        let len = text.len();
+        if len > B - self.used { return Err(Error::Capacity); }
+        if let Err(e) = self.append(Kind::String, self.used, len) { return Err(e); }
+        let mut i = 0usize;
+        while i < len {
+            self.bytes[self.used + i] = text.as_bytes()[i];
+            i += 1;
+        }
+        self.used += len;
+        Ok(())
+    }
+
     fn serialize_str<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), Error> {
         if len > N { return Err(Error::Capacity); }
         let offset = utf8_error(bytes, len);
@@ -428,6 +441,44 @@ impl<'a, const E: usize, const B: usize> Entries<'a, E, B> {
 }
 
 impl<const E: usize, const B: usize> Document<E, B> {
+    /// Keep the first position and last value for each key in every object.
+    /// Only rebuild on a collision. Replay also reclaims discarded payloads.
+    pub fn deduplicate_keys(&mut self) -> Result<(), Error> {
+        if !self.complete() { return Err(Error::Unbalanced); }
+        let mut i = 0usize;
+        while i < self.count {
+            if let Kind::Object = self.nodes[i].kind {
+                let mut key = i + 1;
+                while key < self.nodes[i].after - 1 {
+                    let mut prev = i + 1;
+                    while prev < key {
+                        if !self.key_before(key, prev) && !self.key_before(prev, key) { break; }
+                        prev = self.nodes[prev + 1].after;
+                    }
+                    let next = self.nodes[key + 1].after;
+                    if prev < key {
+                        let old_end = self.nodes[prev + 1].after;
+                        if let Err(e) = self.overwrite_member(prev, old_end, key, next) { return Err(e); }
+                        // The previous member was replaced and the repeated key dropped.
+                        key = next - (old_end - prev);
+                    } else { key = next; }
+                }
+            }
+            i += 1;
+        }
+        Ok(())
+    }
+
+    fn overwrite_member(&mut self, prev: usize, old_end: usize, key: usize, next: usize) -> Result<(), Error> {
+        let mut out = Document::<E, B>::new();
+        if let Err(e) = self.replay(0, prev, &mut out) { return Err(e); }
+        if let Err(e) = self.replay(key, next, &mut out) { return Err(e); }
+        if let Err(e) = self.replay(old_end, key, &mut out) { return Err(e); }
+        if let Err(e) = self.replay(next, self.count, &mut out) { return Err(e); }
+        *self = out;
+        Ok(())
+    }
+
     fn key_before(&self, a: usize, b: usize) -> bool {
         let x = self.nodes[a];
         let y = self.nodes[b];

@@ -38,7 +38,18 @@ type hints. The Raxum form adapter also exercises alternate sequence
 views for repeated fields and ordered pairs. Plain documents keep
 array-only sequence access and treat only null as absent.
 
+## Native strings and repeated keys
+
+[Scalar tests](tests/scalars.rt) check native string serialization and
+capacity errors. [Document tests](tests/tree.rt) verify that explicit
+key deduplication preserves the last value and rejects incomplete input.
+The JSON adapter compared native strings and repeated keys with
+serde_json across 2,048 literal expressions and 32 nested objects.
+
 ## Remaining differences
+
+* Native strings serialize directly into documents. The default
+  `serialize_text` adapter for custom serializers holds 256 bytes.
 
 * Documents and collections have caller-selected capacities. Text and
   owned decimal tokens hold 128 bytes. Tuple implementations cover

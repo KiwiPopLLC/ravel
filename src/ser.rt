@@ -31,6 +31,17 @@ pub trait Serializer {
         let len = crate::character::encode(value, &mut bytes);
         self.serialize_str(&bytes, len)
     }
+    /// Serialize a native string. Override to avoid the bounded staging copy.
+    fn serialize_text(&mut self, text: &str) -> Result<(), Error> {
+        let mut bytes = [0u8; 256];
+        if text.len() > 256 { return Err(Error::Capacity); }
+        let mut i = 0usize;
+        while i < text.len() {
+            bytes[i] = text.as_bytes()[i];
+            i += 1;
+        }
+        self.serialize_str(&bytes, text.len())
+    }
     fn serialize_str<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), Error>;
     fn serialize_number<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), Error>;
     fn serialize_seq(&mut self) -> Result<(), Error>;
@@ -232,6 +243,12 @@ impl Serialize for i64 {
 impl Serialize for u64 {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> { s.serialize_u64(*self) }
 }
+impl<'a> Serialize for &'a str {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        s.serialize_text(*self)
+    }
+}
+
 impl Serialize for Text {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
         s.serialize_str(self.bytes(), self.len())

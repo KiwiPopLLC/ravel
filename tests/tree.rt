@@ -23,6 +23,17 @@ impl Deserialize for Item {
 }
 
 pub fn test() -> u8 {
+    let mut repeated = Document::<8, 16>::new();
+    if let Err(_) = repeated.serialize_map() { return 221; }
+    if let Err(_) = repeated.serialize_field(b"x", &"old") { return 222; }
+    if let Err(_) = repeated.serialize_field(b"x", &"new") { return 223; }
+    match repeated.deduplicate_keys() { Err(Error::Unbalanced) => {}, _ => return 224 }
+    if let Err(_) = repeated.end() { return 225; }
+    if let Err(_) = repeated.deduplicate_keys() { return 226; }
+    if let Err(_) = repeated.deduplicate_keys() { return 227; }
+    let root = match repeated.root() { Ok(v) => v, _ => return 228 };
+    if root.len() != 1 { return 229; }
+    match root.get(b"x", 1) { Ok(v) => if !v.equals(b"new", 3) { return 230; }, _ => return 231 }
     let slot_code = slots(); if slot_code != 0 { return slot_code; }
     let mut empty = Document::<1, 0>::new();
     match empty.take() { Err(Error::Unbalanced) => {}, _ => return 211 }

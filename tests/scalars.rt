@@ -15,6 +15,13 @@ struct Item { key: char, value: i32 }
 pub fn run() -> u8 {
     let mut visitor = Width {};
     let mut doc = Document::<8, 64>::new();
+    let text = "a\nb";
+    if let Err(_) = to_value(&text, &mut doc) { return 71; }
+    let decoded: ravel::Text = match from_value(&doc) { Ok(t) => t, _ => return 72 };
+    if decoded.len() != 3 || decoded.bytes()[1] != 10 { return 73; }
+    let mut tiny = Document::<2, 2>::new();
+    match to_value(&text, &mut tiny) { Err(Error::Capacity) => {}, _ => return 74 }
+    if tiny.complete() { return 75; }
     let mut i = 0u32;
     while i <= 0x10ffff {
         match char::from_u32(i) {

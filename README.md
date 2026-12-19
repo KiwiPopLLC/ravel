@@ -60,6 +60,16 @@ fn round_trip() -> Result<(i32, Optional<u8>), Error> {
 
 ### Characters and replacement decoding
 
+Native `&str` values use `Serializer::serialize_text`. Documents copy
+directly into the remaining byte capacity. The default adapter stages up
+to 256 bytes for implementations that only accept fixed arrays.
+
+`Document::deduplicate_keys()` visits every object in a complete tree and
+keeps the last value at each key's first position. It rejects incomplete
+documents. Repeated keys require a second document during rebuilding.
+Ordinary serialization preserves repeated entries for callers that need
+to diagnose them.
+
 A Rattle `char` serializes as one UTF-8 scalar through `serialize_char`.
 The default `deserialize_char` asks for a string. The character visitor
 rejects empty strings and multiple scalars, including a base letter
