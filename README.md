@@ -231,10 +231,12 @@ the prefix before appending. Read only the first `len()` bytes from
 Object names and numeric tokens retain their separate limits.
 
 A pair of `serialize` and `deserialize` functions in a module can convert
-tuple positions and named enum fields. For example, the JSON tests use
+newtype structs, tuple positions and named enum fields. The JSON tests use
 a one-based index on the wire.
 
 ```rattle
+// Index uses a scalar on the wire. Indices uses an array.
+ravel::record! { struct Index(#[ravel(with = slot)] pub u8); }
 ravel::record! {
     struct Indices(
         #[ravel(with = slot)] u8,

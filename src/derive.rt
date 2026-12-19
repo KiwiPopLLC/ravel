@@ -45,8 +45,42 @@ macro_rules! Deserialize {
 
 #[macro_export]
 macro_rules! record {
-    // Tuple struct attributes belong to individual positions. Leave
-    // single-field structs to the ordinary scalar newtype derives.
+    // A one-field struct has a scalar wire representation. Select the
+    // conversion for each direction independently of the field's traits.
+    ($vis:vis struct $name:ident (#[ravel(with = $m:ident $(:: $p:ident)*)] $fv:vis $ty:ty $(,)?);) => {
+        $crate::record!(@scalar [$vis] $name [$fv] $ty, [$m $(:: $p)* ::serialize] [$m $(:: $p)* ::deserialize]);
+    };
+    ($vis:vis struct $name:ident (#[ravel(serialize_with = $f:ident $(:: $p:ident)*
+        $(, deserialize_with = $g:ident $(:: $q:ident)*)?)] $fv:vis $ty:ty $(,)?);) => {
+        $crate::record!(@scalar [$vis] $name [$fv] $ty, [$f $(:: $p)*] [$($g $(:: $q)*)?]);
+    };
+    ($vis:vis struct $name:ident (#[ravel(deserialize_with = $g:ident $(:: $q:ident)*)] $fv:vis $ty:ty $(,)?);) => {
+        $crate::record!(@scalar [$vis] $name [$fv] $ty, [] [$g $(:: $q)*]);
+    };
+    (@scalar [$vis:vis] $name:ident [$fv:vis] $ty:ty, $write:tt $read:tt) => {
+        #[derive(Drop)]
+        $vis struct $name($fv $ty);
+        impl $crate::Serialize for $name {
+            fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
+                let value = &self.0;
+                $crate::record!(@scalar_write out value $write)
+            }
+        }
+        impl $crate::Deserialize for $name {
+            fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
+                match $crate::record!(@scalar_read input $read $ty) {
+                    Ok(v) => Ok($name(v)), Err(e) => Err(e),
+                }
+            }
+        }
+    };
+    (@scalar_write $out:ident $v:ident []) => { $out.serialize_newtype_struct($v) };
+    (@scalar_write $out:ident $v:ident [$($f:tt)+]) => { $($f)+($v, $out) };
+    (@scalar_read $input:ident [] $ty:ty) => { <$ty as $crate::Deserialize>::deserialize($input) };
+    (@scalar_read $input:ident [$($f:tt)+] $ty:ty) => {
+        $crate::Deserializer::deserialize_with::<$ty>($input, $($f)+)
+    };
+
     ($vis:vis struct $name:ident (
         $(#[ravel($($first:tt)+)])? $fv:vis $head:ty,
         $($(#[ravel($($options:tt)+)])? $rv:vis $tail:ty),+ $(,)?
