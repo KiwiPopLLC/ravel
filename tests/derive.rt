@@ -1,6 +1,6 @@
 use ravel::{Document, Serialize, Deserialize, to_value, from_value};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 pub struct App {
     pub active: bool,
     number: i32,
@@ -8,6 +8,24 @@ pub struct App {
 
 
 pub fn test() -> u8 {
+    let rc = hooks(); if rc != 0 { return rc; }
+    let other = catch_all(); if other != 0 { return other; }
+    let mixed = partial(); if mixed != 0 { return mixed; }
+    let code = variant_skips(); if code != 0 { return code; }
+    let code = variant_options(); if code != 0 { return code; }
+    let variants = named_variants(); if variants != 0 { return variants; }
+    let rc = cases(); if rc != 0 { return rc; }
+    let rc = containers(); if rc != 0 { return rc; }
+    let bare = untagged();
+    if bare != 0 { return bare; }
+    let dir = directional();
+    if dir != 0 { return dir; }
+    let flat = flatten();
+    if flat != 0 { return flat; }
+    let rc = positional();
+    if rc != 0 { return rc; }
+    let rc = options();
+    if rc != 0 { return rc; }
     let mut doc = Document::<6, 32>::new();
     let original = App { active: true, number: -2 };
     if let Err(_) = to_value(&original, &mut doc) { return 1; }
@@ -39,13 +57,13 @@ fn custom() -> u8 {
     variants()
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 enum State { Active, Paused }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 enum Event { Count(u32), Flag(bool) }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 struct Envelope<T> { event: T, state: State }
 
 fn variants() -> u8 {
@@ -60,4 +78,443 @@ fn variants() -> u8 {
     let result: Result<State, ravel::Error> = from_value(&doc);
     match result { Err(ravel::Error::UnknownVariant) => {}, _ => return 13 }
     0
+}
+
+#[derive(Serialize, Deserialize, Drop)]
+struct Settings { active: core::option::Option<bool> }
+
+fn options() -> u8 {
+    let mut doc = Document::<6, 32>::new();
+    let original = Settings { active: core::option::Option::Some(false) };
+    if let Err(_) = to_value(&original, &mut doc) { return 180; }
+    let back: Settings = match from_value(&doc) { Ok(v) => v, _ => return 181 };
+    match back.active { core::option::Option::Some(false) => {}, _ => return 182 }
+    let absent = Settings { active: core::option::Option::None };
+    if let Err(_) = to_value(&absent, &mut doc) { return 183; }
+    let back: Settings = match from_value(&doc) { Ok(v) => v, _ => return 184 };
+    match back.active { core::option::Option::None => 0, _ => 185 }
+}
+
+ravel::record! {
+    struct Coordinates {
+        #[ravel(alias = "horizontal", alias = "east")]
+        x: i32,
+        #[ravel(skip = 99)]
+        cache: u8,
+        #[ravel(rename = "vertical", alias = "north", default = -1)]
+        y: i32,
+    }
+}
+
+#[derive(Serialize, Drop)]
+struct Legacy { east: i32, north: i32 }
+
+fn positional() -> u8 {
+    let mut doc = Document::<16, 128>::new();
+    if let Err(_) = to_value(&Legacy { east: 5, north: 6 }, &mut doc) { return 191; }
+    let c: Coordinates = match from_value(&doc) { Ok(v) => v, _ => return 192 };
+    if c.x != 5 || c.y != 6 || c.cache != 99 { return 193; }
+    if let Err(_) = to_value(&[7i32], &mut doc) { return 194; }
+    let c: Coordinates = match from_value(&doc) { Ok(v) => v, _ => return 195 };
+    if c.x != 7 || c.y != -1 || c.cache != 99 { return 196; }
+    if let Err(_) = to_value(&(true, -3i32), &mut doc) { return 197; }
+    let app: App = match from_value(&doc) { Ok(v) => v, _ => return 198 };
+    if !app.active || app.number != -3 { return 199; }
+    0
+}
+
+ravel::record! {
+    struct Flat {
+        #[ravel(flatten)]
+        app: App,
+        #[ravel(flatten)]
+        other: ravel::Map<u32, 1>,
+        tail: bool,
+    }
+}
+
+fn flatten() -> u8 {
+    let mut doc = Document::<10, 64>::new();
+    let mut other = ravel::Map::<u32, 1>::new();
+    let key = match ravel::Text::from_bytes(b"extra", 5) { Ok(k) => k, Err(_) => return 183 };
+    if let Err(_) = other.insert(key, 13) { return 184; }
+    let v = Flat { app: App { active: true, number: -5 }, other, tail: false };
+    if let Err(_) = to_value(&v, &mut doc) { return 185; }
+    let back: Flat = match from_value(&doc) { Ok(v) => v, _ => return 186 };
+    if !back.app.active || back.app.number != -5 || back.tail { return 187; }
+    match back.other.get(&key) { Ok(n) => if *n == 13 { 0 } else { 188 }, _ => 189 }
+}
+
+fn zero(n: &u32) -> bool { *n == 0 }
+
+ravel::record! {
+    struct Directional {
+        #[ravel(skip_serializing, default = 9)]
+        input: u32,
+        #[ravel(skip_deserializing = 5, rename = "out")]
+        output: u32,
+        #[ravel(skip_serializing_if = zero, rename = "n", alias = "count", default = 0)]
+        number: u32,
+    }
+}
+
+fn directional() -> u8 {
+    let mut doc = Document::<8, 32>::new();
+    let original = Directional { input: 42, output: 7, number: 0 };
+    if let Err(_) = to_value(&original, &mut doc) { return 190; }
+    let v: Directional = match from_value(&doc) { Ok(v) => v, _ => return 191 };
+    if v.input != 9 || v.output != 5 || v.number != 0 { return 192; }
+    if let Err(_) = to_value(&[1u32, 2], &mut doc) { return 193; }
+    let seq: Directional = match from_value(&doc) { Ok(v) => v, _ => return 194 };
+    if seq.input != 1 || seq.output != 5 || seq.number != 2 { return 195; }
+    0
+}
+
+ravel::record! {
+    #[ravel(untagged)]
+    enum Input { Small(u8), Large(u32), Entry { id: u32 }, Pair(u32, bool), Empty }
+}
+
+fn untagged() -> u8 {
+    let mut doc = Document::<12, 64>::new();
+    if let Err(_) = to_value(&Input::Large(4), &mut doc) { return 230; }
+    let first: Result<Input, ravel::Error> = from_value(&doc);
+    match first { Ok(Input::Small(4)) => {}, _ => return 231 }
+    if let Err(_) = to_value(&Input::Entry { id: 9 }, &mut doc) { return 232; }
+    let object: Result<Input, ravel::Error> = from_value(&doc);
+    match object { Ok(Input::Entry { id: 9 }) => {}, _ => return 233 }
+    if let Err(_) = to_value(&Input::Pair(7, false), &mut doc) { return 234; }
+    let pair: Result<Input, ravel::Error> = from_value(&doc);
+    match pair { Ok(Input::Pair(7, false)) => {}, _ => return 235 }
+    if let Err(_) = to_value(&true, &mut doc) { return 236; }
+    let bad: Result<Input, ravel::Error> = from_value(&doc);
+    match bad { Err(ravel::Error::UnknownVariant) => 0, _ => 237 }
+}
+
+ravel::record! {
+    #[ravel(transparent)]
+    pub struct Identifier { pub value: u8 }
+}
+ravel::record! {
+    #[ravel(deny_unknown_fields)]
+    struct Checked {
+        #[ravel(rename = "key", alias = "id")]
+        id: Identifier,
+        #[ravel(default = true)]
+        enabled: bool,
+    }
+}
+#[derive(Serialize, Deserialize, Drop)]
+struct Old { id: u8 }
+#[derive(Serialize, Drop)]
+struct Extra { id: u8, extra: bool }
+
+fn containers() -> u8 {
+    let mut doc = Document::<8, 64>::new();
+    if let Err(_) = to_value(&Old { id: 12 }, &mut doc) { return 190; }
+    let c: Checked = match from_value(&doc) { Ok(c) => c, _ => return 191 };
+    if c.id.value != 12 || !c.enabled { return 192; }
+    if let Err(_) = to_value(&c, &mut doc) { return 193; }
+    if let Err(_) = from_value::<Checked, 8, 64>(&doc) { return 194; }
+    if let Err(_) = to_value(&Extra { id: 1, extra: true }, &mut doc) { return 195; }
+    match from_value::<Checked, 8, 64>(&doc) {
+        Err(ravel::Error::UnknownField(k)) => {
+            let expected = match ravel::Text::from_bytes(b"extra", 5) { Ok(t) => t, _ => return 196 };
+            if k.same(&expected) { 0 } else { 197 }
+        }
+        _ => 198,
+    }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "camelCase", deny_unknown_fields)]
+    struct CaseUser {
+        user_id: u8,
+        #[ravel(alias = "active", default = true)]
+        is_active: bool,
+        #[ravel(rename = "count")]
+        retry_count: u8,
+    }
+}
+
+fn cases() -> u8 {
+    let mut doc = Document::<8, 64>::new();
+    if let Err(_) = to_value(&CaseUser { user_id: 7, is_active: true, retry_count: 3 }, &mut doc) { return 211; }
+    let root = match doc.root() { Ok(v) => v, _ => return 212 };
+    use ravel::Deserializer;
+    if let Err(_) = root.get(b"userId", 6) { return 213; }
+    if let Err(_) = root.get(b"isActive", 8) { return 214; }
+    if let Err(_) = root.get(b"count", 5) { return 215; }
+    let back: Result<CaseUser, ravel::Error> = from_value(&doc);
+    match back { Ok(u) => if u.user_id == 7 && u.is_active && u.retry_count == 3 { 0 } else { 216 }, _ => 217 }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "snake_case", tag = "op")]
+    enum WireAction { GetID, AddUser(CaseUser) }
+}
+
+fn named_variants() -> u8 {
+    let rc = renamed_collision(); if rc != 0 { return rc; }
+    let rc = explicit_collision(); if rc != 0 { return rc; }
+    let rc = alias_collision(); if rc != 0 { return rc; }
+    use ravel::Deserializer;
+    let mut doc = Document::<16, 96>::new();
+    let user = CaseUser { user_id: 3, is_active: true, retry_count: 0 };
+    if let Err(_) = to_value(&WireAction::AddUser(user), &mut doc) { return 218; }
+    let root = match doc.root() { Ok(v) => v, _ => return 219 };
+    let tag = match root.get(b"op", 2) { Ok(v) => v, _ => return 220 };
+    let expected = match ravel::Text::from_bytes(b"add_user", 8) { Ok(s) => s, _ => return 227 };
+    match tag.as_str() { Ok(s) => if !s.same(&expected) { return 221; }, _ => return 222 }
+    let back: Result<WireAction, ravel::Error> = from_value(&doc);
+    match back { Ok(WireAction::AddUser(user)) => if user.user_id != 3 { return 223; }, _ => return 224 }
+    let capitals = [b'A'; 128];
+    match ravel::case::variant(ravel::case::VariantRule::Snake, &capitals, 65) {
+        Err(ravel::Error::Capacity) => {}, _ => return 225,
+    }
+    match ravel::case::variant(ravel::case::VariantRule::Snake, &capitals, 64) {
+        Ok((_, 127)) => 0, _ => 226,
+    }
+}
+
+ravel::record! {
+    #[ravel(rename_all_fields = "kebab-case", tag = "event-type")]
+    enum AmbiguousTag { Change { event_type: u8 } }
+}
+
+fn renamed_collision() -> u8 {
+    let mut doc = Document::<16, 96>::new();
+    match to_value(&AmbiguousTag::Change { event_type: 1 }, &mut doc) {
+        Err(ravel::Error::DuplicateKey) => {}, _ => return 228,
+    }
+    let mut doc = Document::<16, 96>::new();
+    if let Err(_) = to_value(&WireFields::Change, &mut doc) { return 229; }
+    let back: Result<AmbiguousTag, ravel::Error> = from_value(&doc);
+    match back { Err(ravel::Error::DuplicateKey) => 0, _ => 230 }
+}
+
+ravel::record! {
+    #[ravel(tag = "event-type")]
+    enum WireFields { Change }
+}
+
+ravel::record! {
+    #[ravel(tag = "event-type")]
+    enum ExplicitTag {
+        Change { #[ravel(rename = "event-type")] kind: u8 },
+    }
+}
+
+fn explicit_collision() -> u8 {
+    let mut doc = Document::<16, 96>::new();
+    match to_value(&ExplicitTag::Change { kind: 2 }, &mut doc) {
+        Err(ravel::Error::DuplicateKey) => {}, _ => return 231,
+    }
+    let mut doc = Document::<16, 96>::new();
+    if let Err(_) = to_value(&WireFields::Change, &mut doc) { return 232; }
+    let back: Result<ExplicitTag, ravel::Error> = from_value(&doc);
+    match back { Err(ravel::Error::DuplicateKey) => 0, _ => 233 }
+}
+
+ravel::record! {
+    #[ravel(tag = "event-type")]
+    enum AliasConflict {
+        Change { #[ravel(alias = "event-type")] kind: u8 },
+    }
+}
+
+fn alias_collision() -> u8 {
+    let mut doc = Document::<16, 96>::new();
+    match to_value(&AliasConflict::Change { kind: 2 }, &mut doc) {
+        Err(ravel::Error::DuplicateKey) => {}, _ => return 234,
+    }
+    let mut doc = Document::<16, 96>::new();
+    if let Err(_) = to_value(&WireFields::Change, &mut doc) { return 235; }
+    let back: Result<AliasConflict, ravel::Error> = from_value(&doc);
+    match back { Err(ravel::Error::DuplicateKey) => 0, _ => 236 }
+}
+
+fn omit_zero(v: &u8) -> bool { *v == 0 }
+
+ravel::record! {
+    enum Change {
+        Set {
+            #[ravel(skip = 7)]
+            local: u8,
+            #[ravel(skip_serializing, default = 8)]
+            input: u8,
+            #[ravel(skip_deserializing = 9)]
+            output: u8,
+            #[ravel(alias = "n")]
+            #[ravel(skip_serializing_if = omit_zero, default = 6)]
+            amount: u8,
+        }
+    }
+}
+
+fn variant_options() -> u8 {
+    let mut doc = Document::<16, 96>::new();
+    let item = Change::Set { local: 1, input: 2, output: 3, amount: 0 };
+    if let Err(_) = to_value(&item, &mut doc) { return 240; }
+    let body = match doc.root() { Ok(v) => v, _ => return 241 };
+    match body.get(b"Set", 3) { Ok(v) => if v.len() != 1 { return 242; }, _ => return 243 }
+    match from_value(&doc) {
+        Ok(Change::Set { local: 7, input: 8, output: 9, amount: 6 }) => 0,
+        _ => 244,
+    }
+}
+
+// A private variant carries data with neither wire trait.
+#[derive(Drop)]
+struct Private { id: u8 }
+
+ravel::record! {
+    enum Visibility {
+        #[ravel(skip)]
+        Private(Private),
+        #[ravel(skip_serializing)]
+        Legacy(u8),
+        #[ravel(skip_deserializing)]
+        Published(u8),
+        Public(u8),
+    }
+}
+
+fn variant_skips() -> u8 {
+    let mut doc = Document::<16, 96>::new();
+    let local = Visibility::Private(Private { id: 3 });
+    match to_value(&local, &mut doc) { Err(ravel::Error::UnknownVariant) => {}, _ => return 246 }
+    match to_value(&Visibility::Legacy(4), &mut doc) { Err(ravel::Error::UnknownVariant) => {}, _ => return 247 }
+    if let Err(_) = to_value(&Visibility::Published(4), &mut doc) { return 248; }
+    let rejected: Result<Visibility, ravel::Error> = from_value(&doc);
+    match rejected { Err(ravel::Error::UnknownVariant) => {}, _ => return 249 }
+    if let Err(_) = to_value(&Visibility::Public(5), &mut doc) { return 250; }
+    match from_value(&doc) { Ok(Visibility::Public(5)) => 0, _ => 251 }
+}
+
+ravel::record! {
+    #[ravel(tag = "t")]
+    enum Partial {
+        Named { id: u8 },
+        #[ravel(skip_deserializing)]
+        #[ravel(untagged)]
+        Output(u8),
+        #[ravel(untagged)]
+        Small(u8),
+        #[ravel(untagged)]
+        Large(u32),
+        #[ravel(untagged)]
+        Pair(u8, bool),
+        #[ravel(untagged)]
+        Legacy { #[ravel(alias = "old")] id: u8 },
+    }
+}
+
+ravel::record! {
+    struct FlatLegacy {
+        #[ravel(flatten)]
+        request: Partial,
+        active: bool,
+    }
+}
+
+fn partial() -> u8 {
+    let mut doc = Document::<12, 64>::new();
+    if let Err(_) = to_value(&Partial::Named { id: 7 }, &mut doc) { return 1; }
+    let named: Result<Partial, ravel::Error> = from_value(&doc);
+    match named { Ok(Partial::Named { id: 7 }) => {}, _ => return 2 }
+    if let Err(_) = to_value(&Partial::Output(7), &mut doc) { return 3; }
+    let first: Result<Partial, ravel::Error> = from_value(&doc);
+    match first { Ok(Partial::Small(7)) => {}, _ => return 4 }
+    if let Err(_) = to_value(&Partial::Large(256), &mut doc) { return 5; }
+    let next: Result<Partial, ravel::Error> = from_value(&doc);
+    match next { Ok(Partial::Large(256)) => {}, _ => return 6 }
+    if let Err(_) = to_value(&Partial::Pair(3, true), &mut doc) { return 7; }
+    let pair: Result<Partial, ravel::Error> = from_value(&doc);
+    match pair { Ok(Partial::Pair(3, true)) => {}, _ => return 8 }
+    let flat = FlatLegacy { request: Partial::Legacy { id: 8 }, active: true };
+    if let Err(_) = to_value(&flat, &mut doc) { return 9; }
+    let old: Result<Old, ravel::Error> = from_value(&doc);
+    match old { Ok(Old { id: 8 }) => {}, _ => return 10 }
+    let legacy: Result<Partial, ravel::Error> = from_value(&doc);
+    match legacy { Ok(Partial::Legacy { id: 8 }) => {}, _ => return 11 }
+    if let Err(_) = to_value(&false, &mut doc) { return 12; }
+    let bad: Result<Partial, ravel::Error> = from_value(&doc);
+    match bad { Err(ravel::Error::UnknownVariant) => 0, _ => 13 }
+}
+
+ravel::record! {
+    enum Updated { Unit, Future, Known(bool), }
+}
+
+ravel::record! {
+    enum Original {
+        Unit,
+        Known(u8),
+        #[ravel(other)]
+        Other,
+    }
+}
+
+fn catch_all() -> u8 {
+    let mut doc = Document::<8, 32>::new();
+    if let Err(_) = to_value(&Updated::Unit, &mut doc) { return 1; }
+    let unit: Result<Original, ravel::Error> = from_value(&doc);
+    match unit { Ok(Original::Unit) => {}, _ => return 2 }
+    if let Err(_) = to_value(&Updated::Future, &mut doc) { return 3; }
+    let unknown: Result<Original, ravel::Error> = from_value(&doc);
+    match unknown { Ok(Original::Other) => {}, _ => return 4 }
+    if let Err(_) = to_value(&Updated::Known(false), &mut doc) { return 5; }
+    let malformed: Result<Original, ravel::Error> = from_value(&doc);
+    match malformed { Err(ravel::Error::TypeMismatch) => 0, _ => 6 }
+}
+
+// No Serialize or Deserialize implementation on the domain type.
+#[derive(Drop)]
+struct Flag(bool);
+
+fn write_flag<S: ravel::Serializer>(v: &Flag, out: &mut S) -> Result<(), ravel::Error> {
+    out.serialize_u8(if v.0 { 1 } else { 0 })
+}
+
+fn read_flag<D: ravel::Deserializer>(input: &D) -> Result<Flag, ravel::Error> {
+    match input.deserialize_value::<u8>() {
+        Ok(0) => Ok(Flag(false)), Ok(1) => Ok(Flag(true)),
+        Ok(_) => Err(ravel::Error::TypeMismatch), Err(e) => Err(e),
+    }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "camelCase", deny_unknown_fields)]
+    struct Switch {
+        #[ravel(serialize_with = write_flag, deserialize_with = read_flag, alias = "old", default = Flag(false))]
+        is_on: Flag,
+    }
+}
+
+mod binary;
+
+ravel::record! {
+    struct Pair {
+        #[ravel(with = binary)]
+        left: Flag,
+        #[ravel(with = binary, default = Flag(true))]
+        right: Flag,
+    }
+}
+
+fn hooks() -> u8 {
+    let mut doc = Document::<8, 32>::new();
+    if let Err(_) = to_value(&Pair { left: Flag(false), right: Flag(true) }, &mut doc) { return 6; }
+    let pair: Pair = match from_value(&doc) { Ok(v) => v, _ => return 7 };
+    if pair.left.0 || !pair.right.0 { return 8; }
+    if let Err(_) = to_value(&[1u8], &mut doc) { return 9; }
+    let seq: Pair = match from_value(&doc) { Ok(v) => v, _ => return 10 };
+    if !seq.left.0 || !seq.right.0 { return 11; }
+    if let Err(_) = to_value(&Switch { is_on: Flag(true) }, &mut doc) { return 1; }
+    let back: Switch = match from_value(&doc) { Ok(v) => v, _ => return 2 };
+    if !back.is_on.0 { return 3; }
+    if let Err(_) = to_value(&(2u8, 0u8), &mut doc) { return 4; }
+    let bad: Result<Switch, ravel::Error> = from_value(&doc);
+    match bad { Err(ravel::Error::TypeMismatch) => 0, _ => 5 }
 }

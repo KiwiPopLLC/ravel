@@ -1,0 +1,56 @@
+use ravel::{BorrowDeserialize, BorrowedStr, Document, Error, Optional, Serialize, Serializer, from_value_borrowed};
+
+#[derive(BorrowDeserialize, Serialize, Drop)]
+struct Item<S> { title: S, note: Optional<S>, count: u8 }
+
+ravel::borrowed_record! {
+    pub struct Article<T> {
+        #[ravel(rename = "headline", alias = "title")]
+        pub label: T,
+        #[ravel(skip_serializing)]
+        count: u8,
+        #[ravel(skip_deserializing = 5u8)]
+        version: u8,
+        #[ravel(default = 1u8)]
+        rank: u8,
+    }
+}
+
+pub fn run() -> u8 {
+    let mut doc = Document::<16, 256>::new();
+    let data = [97u8; 200];
+    if let Err(_) = doc.serialize_map() { return 201; }
+    if let Err(_) = doc.serialize_str(b"title", 5) { return 202; }
+    if let Err(_) = doc.serialize_str(&data, 200) { return 203; }
+    if let Err(_) = doc.serialize_str(b"count", 5) { return 204; }
+    if let Err(_) = doc.serialize_u8(3) { return 205; }
+    if let Err(_) = doc.end() { return 206; }
+    let item: Item<BorrowedStr<'_, 256>> = match from_value_borrowed(&doc) {
+        Ok(v) => v, Err(_) => return 207,
+    };
+    if !item.title.equals(&data, 200) || item.count != 3 { return 208; }
+    if let Optional::Some(_) = item.note { return 209; }
+    match item.title.byte(200) { Err(Error::Index) => {}, _ => return 210 }
+    let mut small = [3u8; 2];
+    match item.title.copy_to(&mut small) { Err(Error::Capacity) => {}, _ => return 211 }
+    if small[0] != 3 { return 212; }
+    let mut copy = Document::<16, 256>::new();
+    if let Err(_) = ravel::to_value(&item, &mut copy) { return 213; }
+    let root = match copy.root() { Ok(v) => v, _ => return 214 };
+    match root.borrowed_field::<BorrowedStr<'_, 256>>("title") {
+        Ok(v) => if !v.equals(&data, 200) { return 215; }, _ => return 216,
+    }
+    let article: Article<BorrowedStr<'_, 256>> = match from_value_borrowed(&doc) {
+        Ok(v) => v, Err(_) => return 217,
+    };
+    if article.count != 3 || article.version != 5 || article.rank != 1 { return 218; }
+    if let Err(_) = ravel::to_value(&article, &mut copy) { return 219; }
+    let root = match copy.root() { Ok(v) => v, _ => return 220 };
+    if root.len() != 3 { return 221; }
+    match root.borrowed_field::<BorrowedStr<'_, 256>>("headline") {
+        Ok(v) => if !v.equals(&data, 200) { return 222; }, _ => return 223,
+    }
+    match root.borrowed_field::<u8>("version") { Ok(5) => {}, _ => return 224 }
+    if let Ok(_) = root.get(b"count", 5) { return 225; }
+    0
+}

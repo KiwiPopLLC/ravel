@@ -1,0 +1,96 @@
+//! Borrow the document and exclude the discriminant at just the root.
+//! A child is an ordinary deserializer, even if it has its own tag.
+use crate::{Deserialize, Deserializer, Error, Kind, Text};
+
+#[derive(Drop)]
+enum Payload<'a, D> {
+    Root(&'a D, usize, Text),
+    Child(D),
+}
+
+pub fn decode<T: Deserialize, D: Deserializer, const N: usize>(
+    input: &D, name: &[u8; N], len: usize,
+) -> Result<T, Error> {
+    let tag = match Text::from_bytes(name, len) { Ok(t) => t, Err(e) => return Err(e) };
+    let mut index = 0usize;
+    match input.kind() {
+        Kind::Object => {
+            while index < input.len() {
+                let (key, _) = match input.get_entry(index) { Ok(v) => v, Err(e) => return Err(e) };
+                if let Ok(t) = key.as_str() { if t.same(&tag) { break; } }
+                index += 1;
+            }
+        }
+        Kind::Array => {},
+        _ => return Err(Error::TypeMismatch),
+    }
+    if index >= input.len() { return Err(Error::MissingKey); }
+    T::deserialize_tagged(&Payload::Root(input, index, tag))
+}
+
+impl<'a, D: Deserializer> Payload<'a, D> {
+    fn source(&self) -> &D {
+        match self { Payload::Root(d, _, _) => *d, Payload::Child(d) => d }
+    }
+}
+
+macro_rules! scalar {
+    ($method:ident, $ty:ty) => {
+        fn $method(&self) -> Result<$ty, Error> {
+            match self {
+                Payload::Root(_, _, _) => Err(Error::TypeMismatch),
+                Payload::Child(d) => d.$method(),
+            }
+        }
+    };
+}
+
+impl<'a, D: Deserializer> Deserializer for Payload<'a, D> {
+    fn is_human_readable(&self) -> bool { self.source().is_human_readable() }
+    fn kind(&self) -> Kind { self.source().kind() }
+    fn len(&self) -> usize {
+        match self { Payload::Root(d, _, _) => d.len() - 1, Payload::Child(d) => d.len() }
+    }
+    fn sequence_len(&self) -> Result<usize, Error> {
+        if let Payload::Child(d) = self { return d.sequence_len(); }
+        match self.kind() { Kind::Array => Ok(self.len()), _ => Err(Error::TypeMismatch) }
+    }
+    fn is_none<T: Deserialize>(&self) -> bool {
+        match self { Payload::Child(d) => d.is_none::<T>(), _ => false }
+    }
+    fn get<const N: usize>(&self, key: &[u8; N], len: usize) -> Result<Self, Error> {
+        if let Payload::Root(_, _, tag) = self {
+            if let Ok(text) = Text::from_bytes(key, len) {
+                if text.same(tag) { return Err(Error::MissingKey); }
+            }
+        }
+        match self.source().get(key, len) { Ok(v) => Ok(Payload::Child(v)), Err(e) => Err(e) }
+    }
+    fn get_index(&self, mut i: usize) -> Result<Self, Error> {
+        if let Payload::Root(_, _, _) = self {
+            if i >= self.len() { return Err(Error::Index); }
+            i += 1;
+        }
+        match self.source().get_index(i) { Ok(v) => Ok(Payload::Child(v)), Err(e) => Err(e) }
+    }
+    fn get_entry(&self, mut i: usize) -> Result<(Self, Self), Error> {
+        if let Payload::Root(_, skip, _) = self {
+            if i >= self.len() { return Err(Error::Index); }
+            if i >= *skip { i += 1; }
+        }
+        match self.source().get_entry(i) {
+            Ok((k, v)) => Ok((Payload::Child(k), Payload::Child(v))), Err(e) => Err(e),
+        }
+    }
+    fn copy_to<const N: usize>(&self, bytes: &mut [u8; N]) -> Result<usize, Error> {
+        match self { Payload::Child(d) => d.copy_to(bytes), _ => Err(Error::TypeMismatch) }
+    }
+    scalar!(as_str, Text);
+    scalar!(as_bool, bool);
+    scalar!(as_i64, i64);
+    scalar!(as_u64, u64);
+    scalar!(as_i128, i128);
+    scalar!(as_u128, u128);
+    scalar!(as_f32, f32);
+    scalar!(as_f64, f64);
+}

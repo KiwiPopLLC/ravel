@@ -1,7 +1,7 @@
 //! Variable-length typed collections with caller-selected upper bounds.
 use crate::{SerializerExt, DeserializerExt, Optional, Text, Error, Serialize, Serializer, Deserialize, Deserializer, Kind};
 
-#[derive(Clone, Copy, Drop)]
+#[derive(Copy, Drop)]
 pub struct Sequence<T, const N: usize> {
     values: [Optional<T>; N],
     len: usize,
@@ -25,25 +25,54 @@ impl<T: core::marker::Copy, const N: usize> Sequence<T, N> {
     }
 }
 
+#[derive(Drop)]
+pub struct Iter<'a, T, const N: usize> {
+    items: &'a Sequence<T, N>,
+    front: usize,
+    back: usize,
+}
+
+impl<T: core::marker::Copy, const N: usize> Sequence<T, N> {
+    pub fn iter(&self) -> Iter<'_, T, N> {
+        Iter { items: self, front: 0, back: self.len }
+    }
+}
+
+impl<'a, T: core::marker::Copy, const N: usize> Iter<'a, T, N> {
+    pub fn len(&self) -> usize { self.back - self.front }
+    pub fn next(&mut self) -> core::option::Option<&'a T> {
+        if self.front == self.back { return core::option::Option::None; }
+        self.front += 1;
+        match self.items.get(self.front - 1) {
+            Ok(v) => core::option::Option::Some(v), _ => core::option::Option::None,
+        }
+    }
+    pub fn next_back(&mut self) -> core::option::Option<&'a T> {
+        if self.front == self.back { return core::option::Option::None; }
+        self.back -= 1;
+        match self.items.get(self.back) {
+            Ok(v) => core::option::Option::Some(v), _ => core::option::Option::None,
+        }
+    }
+}
+
+impl<'a, T: core::marker::Copy, const N: usize> crate::ser::Iterator for Iter<'a, T, N> {
+    type Item = &'a T;
+    fn next(&mut self) -> core::option::Option<Self::Item> { Iter::next(self) }
+}
+
 impl<T: Serialize + core::marker::Copy, const N: usize> Serialize for Sequence<T, N> {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
-        if let Err(e) = s.serialize_seq() { return Err(e); }
-        let mut i = 0usize;
-        while i < self.len {
-            let item = match self.get(i) { Ok(v) => v, Err(e) => return Err(e) };
-            if let Err(e) = s.serialize_element(item) { return Err(e); }
-            i += 1;
-        }
-        s.end()
+        s.collect_seq(self.iter())
     }
 }
 
 impl<T: Deserialize + core::marker::Copy, const N: usize> Deserialize for Sequence<T, N> {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
-        match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
-        if input.len() > N { return Err(Error::Capacity); }
+        let len = match input.sequence_len() { Ok(n) => n, Err(e) => return Err(e) };
+        if len > N { return Err(Error::Capacity); }
         let mut out = Sequence::<T, N>::new();
-        while out.len() < input.len() {
+        while out.len() < len {
             let item = match input.element(out.len()) { Ok(v) => v, Err(e) => return Err(e) };
             if let Err(e) = out.push(item) { return Err(e); }
         }
@@ -51,21 +80,42 @@ impl<T: Deserialize + core::marker::Copy, const N: usize> Deserialize for Sequen
     }
 }
 
-impl<const N: usize> Deserialize for [u8; N] {
-    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
-        match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
-        if input.len() != N { return Err(Error::Index); }
-        let mut bytes = [0u8; N];
-        let mut i = 0usize;
-        while i < N {
-            bytes[i] = match input.element(i) { Ok(v) => v, Err(e) => return Err(e) };
-            i += 1;
+// A concrete initial value allows exact-size decoding without uninitialized memory.
+macro_rules! array {
+    ($ty:ty, $zero:expr) => {
+        impl<const N: usize> Deserialize for [$ty; N] {
+            fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+                match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
+                if input.len() != N { return Err(Error::Index); }
+                let mut items = [$zero; N];
+                let mut i = 0usize;
+                while i < N {
+                    items[i] = match input.element(i) { Ok(v) => v, Err(e) => return Err(e) };
+                    i += 1;
+                }
+                Ok(items)
+            }
         }
-        Ok(bytes)
-    }
+    };
 }
 
-#[derive(Clone, Copy, Drop)]
+array!(bool, false);
+array!(u8, 0u8);
+array!(u16, 0u16);
+array!(u32, 0u32);
+array!(u64, 0u64);
+array!(u128, 0u128);
+array!(usize, 0usize);
+array!(i8, 0i8);
+array!(i16, 0i16);
+array!(i32, 0i32);
+array!(i64, 0i64);
+array!(i128, 0i128);
+array!(isize, 0isize);
+array!(f32, 0.0f32);
+array!(f64, 0.0f64);
+
+#[derive(Copy)]
 pub struct Map<T, const N: usize> {
     entries: Sequence<(Text, T), N>,
 }
@@ -90,31 +140,189 @@ impl<T: core::marker::Copy, const N: usize> Map<T, N> {
     }
 }
 
+#[derive(Drop)]
+pub struct MapIter<'a, T, const N: usize> { inner: Iter<'a, (Text, T), N> }
+
+impl<T: core::marker::Copy, const N: usize> Map<T, N> {
+    pub fn iter(&self) -> MapIter<'_, T, N> { MapIter { inner: self.entries.iter() } }
+}
+
+impl<'a, T: core::marker::Copy, const N: usize> MapIter<'a, T, N> {
+    pub fn len(&self) -> usize { self.inner.len() }
+    pub fn next(&mut self) -> core::option::Option<(&'a Text, &'a T)> {
+        match self.inner.next() {
+            core::option::Option::Some(pair) => core::option::Option::Some((&pair.0, &pair.1)),
+            _ => core::option::Option::None,
+        }
+    }
+    pub fn next_back(&mut self) -> core::option::Option<(&'a Text, &'a T)> {
+        match self.inner.next_back() {
+            core::option::Option::Some(pair) => core::option::Option::Some((&pair.0, &pair.1)),
+            _ => core::option::Option::None,
+        }
+    }
+}
+
+impl<'a, T: core::marker::Copy, const N: usize> crate::ser::Iterator for MapIter<'a, T, N> {
+    type Item = (&'a Text, &'a T);
+    fn next(&mut self) -> core::option::Option<Self::Item> { MapIter::next(self) }
+}
+
 impl<T: Serialize + core::marker::Copy, const N: usize> Serialize for Map<T, N> {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
-        if let Err(e) = s.serialize_map() { return Err(e); }
-        let mut i = 0usize;
-        while i < self.len() {
-            let pair = match self.entries.get(i) { Ok(v) => v, Err(e) => return Err(e) };
-            if let Err(e) = pair.0.serialize(s) { return Err(e); }
-            if let Err(e) = pair.1.serialize(s) { return Err(e); }
-            i += 1;
+        s.collect_map(self.iter())
+    }
+
+    fn serialize_fields<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        let mut it = self.iter();
+        while let core::option::Option::Some((k, v)) = it.next() {
+            if let Err(e) = s.serialize_entry(k, v) { return Err(e); }
         }
-        s.end()
+        Ok(())
     }
 }
 
 impl<T: Deserialize + core::marker::Copy, const N: usize> Deserialize for Map<T, N> {
-    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+    fn deserialize_flat<D: Deserializer, Owner: Deserialize>(input: &D) -> Result<Self, Error> {
         match input.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
-        if input.len() > N { return Err(Error::Capacity); }
         let mut map = Map::<T, N>::new();
-        while map.len() < input.len() {
-            let pair = match input.get_entry(map.len()) { Ok(v) => v, Err(e) => return Err(e) };
-            let key = match Text::deserialize(&pair.0) { Ok(v) => v, Err(e) => return Err(e) };
-            let item = match T::deserialize(&pair.1) { Ok(v) => v, Err(e) => return Err(e) };
-            if let Err(e) = map.insert(key, item) { return Err(e); }
+        let mut i = 0usize;
+        while i < input.len() {
+            let pair = match input.get_entry(i) { Ok(v) => v, Err(e) => return Err(e) };
+            i += 1;
+            let key = match pair.0.deserialize_value::<Text>() { Ok(v) => v, Err(e) => return Err(e) };
+            match Owner::claims_field(&key) {
+                Ok(true) => continue, Ok(false) => {}, Err(e) => return Err(e),
+            }
+            let value = match pair.1.deserialize_value::<T>() { Ok(v) => v, Err(e) => return Err(e) };
+            if let Err(e) = map.insert(key, value) { return Err(e); }
         }
         Ok(map)
     }
+
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        match input.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
+        if input.len() > N { return Err(Error::Capacity); }
+        Self::deserialize_flat::<D, Self>(input)
+    }
+}
+
+impl<T: core::marker::Copy, const N: usize> Sequence<T, N> {
+    pub fn capacity(&self) -> usize { N }
+    pub fn is_empty(&self) -> bool { self.len == 0 }
+
+    pub fn get_mut(&mut self, index: usize) -> Result<&mut T, Error> {
+        if index >= self.len { return Err(Error::Index); }
+        match &mut self.values[index] {
+            Optional::Some(v) => Ok(v),
+            Optional::None => Err(Error::Index),
+        }
+    }
+
+    pub fn truncate(&mut self, len: usize) {
+        while self.len > len {
+            self.len -= 1;
+            self.values[self.len] = Optional::None;
+        }
+    }
+    pub fn clear(&mut self) { self.truncate(0); }
+
+    pub fn pop(&mut self) -> Optional<T> {
+        if self.len == 0 { return Optional::None; }
+        let last = self.values[self.len - 1];
+        self.truncate(self.len - 1);
+        last
+    }
+
+    pub fn insert(&mut self, index: usize, value: T) -> Result<(), Error> {
+        if index > self.len { return Err(Error::Index); }
+        if self.len == N { return Err(Error::Capacity); }
+        let mut i = self.len;
+        while i > index {
+            self.values[i] = self.values[i - 1];
+            i -= 1;
+        }
+        self.values[index] = Optional::Some(value);
+        self.len += 1;
+        Ok(())
+    }
+
+    pub fn remove(&mut self, index: usize) -> Result<T, Error> {
+        let value = match self.get(index) { Ok(v) => *v, Err(e) => return Err(e) };
+        let mut i = index;
+        while i + 1 < self.len {
+            self.values[i] = self.values[i + 1];
+            i += 1;
+        }
+        self.truncate(i);
+        Ok(value)
+    }
+
+    pub fn swap_remove(&mut self, index: usize) -> Result<T, Error> {
+        let value = match self.get(index) { Ok(v) => *v, Err(e) => return Err(e) };
+        self.values[index] = self.values[self.len - 1];
+        self.truncate(self.len - 1);
+        Ok(value)
+    }
+}
+
+/// Fixed storage for serde_bytes-style binary data, independent of UTF-8.
+#[derive(Copy, Drop)]
+pub struct ByteBuf<const N: usize> { bytes: [u8; N], len: usize }
+impl<const N: usize> Clone for ByteBuf<N> { fn clone(&self) -> Self { *self } }
+
+impl<const N: usize> ByteBuf<N> {
+    pub fn new() -> Self { ByteBuf { bytes: [0u8; N], len: 0 } }
+    pub fn from_bytes(bytes: &[u8; N], len: usize) -> Result<Self, Error> {
+        if len > N { return Err(Error::Capacity); }
+        Ok(ByteBuf { bytes: *bytes, len })
+    }
+    pub fn len(&self) -> usize { self.len }
+    pub fn is_empty(&self) -> bool { self.len == 0 }
+    pub fn as_bytes(&self) -> &[u8; N] { &self.bytes }
+}
+
+impl<const N: usize> Serialize for ByteBuf<N> {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        s.serialize_bytes(&self.bytes, self.len)
+    }
+}
+
+#[derive(Drop)]
+struct ByteVisitor<const N: usize> {}
+impl<const N: usize> crate::Visitor<ByteBuf<N>> for ByteVisitor<N> {
+    fn visit_bytes<D: Deserializer>(&mut self, input: &D) -> Result<ByteBuf<N>, Error> {
+        let mut out = ByteBuf::<N>::new();
+        out.len = match input.copy_to(&mut out.bytes) { Ok(n) => n, Err(e) => return Err(e) };
+        if out.len > N { return Err(Error::Capacity); }
+        Ok(out)
+    }
+    fn visit_seq<D: Deserializer>(&mut self, seq: &mut crate::SeqAccess<'_, D>) -> Result<ByteBuf<N>, Error> {
+        let mut out = ByteBuf::<N>::new();
+        while seq.size_hint() != 0 {
+            if out.len == N { return Err(Error::Capacity); }
+            match seq.next_element::<u8>() {
+                Ok(Optional::Some(v)) => out.bytes[out.len] = v,
+                Ok(Optional::None) => break,
+                Err(e) => return Err(e),
+            }
+            out.len += 1;
+        }
+        Ok(out)
+    }
+}
+
+impl<const N: usize> Deserialize for ByteBuf<N> {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        let mut visitor = ByteVisitor::<N> {};
+        input.deserialize_byte_buf(&mut visitor)
+    }
+}
+
+impl<T: core::marker::Copy, const N: usize> Clone for Sequence<T, N> {
+    fn clone(&self) -> Self { *self }
+}
+
+impl<T: core::marker::Copy, const N: usize> Clone for Map<T, N> {
+    fn clone(&self) -> Self { *self }
 }

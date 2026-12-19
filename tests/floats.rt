@@ -54,7 +54,20 @@ fn boundary() -> u8 {
     0
 }
 
+fn printed<const N: usize>(bits: u32, expected: &[u8; N]) -> bool {
+    let d = match Decimal::from_f32(f32::from_bits(bits)) { Ok(v) => v, _ => return false };
+    if d.len() != N { return false; }
+    let mut i = 0usize;
+    while i < N { if d.bytes()[i] != expected[i] { return false; } i += 1; }
+    round32(bits)
+}
+
 pub fn run() -> u8 {
+    if !printed(869711765, b"1e-7") { return 180; }
+    if !printed(897988541, b"0.000001") { return 181; }
+    if !printed(1399379109, b"1000000000000.0") { return 182; }
+    if !printed(1427211495, b"1e+13") { return 183; }
+    if !printed(3630391209, b"-1e+15") { return 184; }
     let wide = [0u64, 9223372036854775808, 1, 2, 3, 4503599627370495, 4503599627370496,
                 4503599627370497, 4591870180066957722, 4607182418800017408,
                 4607182418800017409, 9218868437227405311, 18442240474082181119];

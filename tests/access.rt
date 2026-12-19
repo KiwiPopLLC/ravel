@@ -1,6 +1,17 @@
 use ravel::{DeserializerExt, SerializerExt};
 use ravel::{Deserialize, Serializer, Deserializer, Visitor, SeqAccess, MapAccess, Optional, Text, Document, Error, to_value};
 
+#[derive(Drop)]
+struct Scale { factor: i32 }
+
+impl ravel::DeserializeSeed for Scale {
+    type Value = i32;
+    fn deserialize<D: Deserializer>(self, input: &D) -> Result<i32, Error> {
+        match i32::deserialize(input) { Ok(v) => Ok(self.factor * v), Err(e) => Err(e) }
+    }
+}
+
+#[derive(Drop)]
 struct Total {}
 
 impl Visitor<i32> for Total {
@@ -11,7 +22,7 @@ impl Visitor<i32> for Total {
     fn visit_seq<D: Deserializer>(&mut self, seq: &mut SeqAccess<'_, D>) -> Result<i32, Error> {
         let mut total = 0i32;
         while seq.size_hint() != 0 {
-            let item: Result<Optional<i32>, Error> = seq.next_element();
+            let item: Result<Optional<i32>, Error> = seq.next_element_seed(Scale { factor: 1 });
             match item {
                 Ok(Optional::Some(v)) => total += v,
                 _ => return Err(Error::Index),
@@ -22,6 +33,13 @@ impl Visitor<i32> for Total {
 
     fn visit_map<D: Deserializer>(&mut self, map: &mut MapAccess<'_, D>) -> Result<i32, Error> {
         let mut total = 0i32;
+        if let Ok(_) = map.next_value::<i32>() { return Err(Error::Index); }
+        if map.size_hint() > 0 {
+            match map.next_key::<Text>() { Ok(Optional::Some(_)) => {}, _ => return Err(Error::Index) }
+            if let Ok(_) = map.next_key::<Text>() { return Err(Error::Index); }
+            if let Ok(_) = map.next_value::<bool>() { return Err(Error::Index); }
+            total = match map.next_value_seed(Scale { factor: 1 }) { Ok(n) => n, Err(e) => return Err(e) };
+        }
         loop {
             let item: Result<Optional<(Text, i32)>, Error> = map.next_entry();
             match item {
@@ -34,7 +52,13 @@ impl Visitor<i32> for Total {
 }
 
 pub fn test() -> u8 {
+    let bytes = binary(); if bytes != 0 { return bytes; }
+    let code = tagged();
+    if code != 0 { return code; }
+    let typed = callbacks();
+    if typed != 0 { return typed; }
     let mut doc = Document::<8, 32>::new();
+    if let Ok(_) = doc.sort_all_objects() { return 235; }
     let mut sum = Total {};
     if let Err(_) = doc.serialize_map() { return 60; }
     match doc.serialize_unit() { Err(Error::TypeMismatch) => {}, _ => return 61 }
@@ -44,15 +68,25 @@ pub fn test() -> u8 {
     if let Err(_) = doc.serialize_i64(-12) { return 65; }
     if let Err(_) = doc.end() { return 66; }
     match doc.serialize_unit() { Err(Error::Trailing) => {}, _ => return 67 }
+    if let Err(_) = doc.sort_all_objects() { return 236; }
     let root = match doc.root() { Ok(v) => v, Err(_) => return 68 };
+    match root.sequence_len() { Err(Error::TypeMismatch) => {}, _ => return 241 }
+    if root.is_none::<u8>() { return 242; }
     match root.get(b"a", 1) { Err(Error::DuplicateKey) => {}, _ => return 69 }
     let n: i32 = match root.deserialize_any(&mut sum) { Ok(v) => v, Err(_) => return 70 };
     if n != -5 { return 71; }
 
     if let Err(_) = to_value(&[11i8, -5, 7], &mut doc) { return 72; }
     let array = match doc.root() { Ok(v) => v, Err(_) => return 73 };
+    match array.sequence_len() { Ok(3) => {}, _ => return 243 }
+    match array.deserialize_seq(&mut sum) { Ok(13) => {}, _ => return 244 }
+    if !bool::is_numeric_or_bool() || !u128::is_numeric_or_bool() || !f64::is_numeric_or_bool() || Text::is_numeric_or_bool() { return 245; }
     let m: i32 = match array.deserialize_any(&mut sum) { Ok(v) => v, Err(_) => return 74 };
     if m != 13 { return 75; }
+    match array.deserialize_tuple(3, &mut sum) { Ok(13) => {}, _ => return 144 }
+    match array.deserialize_tuple_struct(2, &mut sum) { Err(Error::Index) => {}, _ => return 145 }
+    match array.deserialize_map(&mut sum) { Err(Error::TypeMismatch) => {}, _ => return 146 }
+    match array.deserialize_struct(&mut sum) { Ok(13) => {}, _ => return 147 }
     let first = match array.get_index(0) { Ok(v) => v, Err(_) => return 76 };
     let scalar: i32 = match first.deserialize_any(&mut sum) { Ok(v) => v, Err(_) => return 77 };
     if scalar != 11 { return 78; }
@@ -61,6 +95,11 @@ pub fn test() -> u8 {
     if doc.complete() { return 80; }
     match doc.serialize_number(b"-12.0e+09", 9) { Ok(()) => {}, _ => return 81 }
     let number = match doc.root() { Ok(v) => v, Err(_) => return 82 };
+    if !number.is_f64() { return 201; }
+    let text = match number.as_number() { Ok(n) => n.as_str(), _ => return 211 };
+    if !number.equals(text.bytes(), text.len()) { return 212; }
+    let edge = ravel::Decimal::from_u128(340282366920938463463374607431768211455);
+    if edge.as_str().len() != 39 || edge.is_f64() || edge.is_i128() { return 213; }
     if number.len() != 9 || !number.equals(b"-12.0e+09", 9) { return 83; }
     if let Ok(_) = number.as_i64() { return 84; }
     doc.clear();
@@ -74,6 +113,8 @@ pub fn test() -> u8 {
 }
 
 fn collections() -> u8 {
+    let rc = mutations();
+    if rc != 0 { return rc; }
     let mut doc = Document::<16, 64>::new();
     let key = match Text::from_bytes(b"items", 5) { Ok(k) => k, Err(_) => return 91 };
     let mut data = ravel::Map::<[u8; 3], 2>::new();
@@ -92,4 +133,129 @@ fn collections() -> u8 {
     let bytes = match back.get(&key) { Ok(v) => v, Err(_) => return 100 };
     if bytes[0] != 1 || bytes[1] != 2 || bytes[2] != 255 { return 101; }
     0
+}
+
+fn mutations() -> u8 {
+    let mut seq = ravel::Sequence::<i32, 3>::new();
+    if let Ok(_) = seq.remove(0) { return 210; }
+    if let Err(_) = seq.push(1) { return 211; }
+    if let Err(_) = seq.push(3) { return 212; }
+    if let Err(_) = seq.insert(1, 2) { return 213; }
+    match seq.insert(0, 4) { Err(Error::Capacity) => {}, _ => return 214 }
+    match seq.get_mut(1) { Ok(x) => *x = 9, _ => return 215 }
+    match seq.remove(0) { Ok(1) => {}, _ => return 216 }
+    match seq.swap_remove(0) { Ok(9) => {}, _ => return 217 }
+    match seq.pop() { Optional::Some(3) => {}, _ => return 218 }
+    if !seq.is_empty() { return 219; }
+    let mut zero = ravel::Sequence::<i32, 0>::new();
+    match zero.insert(0, 1) { Err(Error::Capacity) => 0, _ => 220 }
+}
+
+#[derive(Drop)]
+struct Scalar {}
+
+impl Visitor<i32> for Scalar {
+    fn visit_none(&mut self) -> Result<i32, Error> { Ok(1) }
+    fn visit_some<D: Deserializer>(&mut self, input: &D) -> Result<i32, Error> {
+        i32::deserialize(input)
+    }
+    fn visit_newtype_struct<D: Deserializer>(&mut self, input: &D) -> Result<i32, Error> {
+        input.deserialize_i8(self)
+    }
+    fn visit_i64(&mut self, v: i64) -> Result<i32, Error> { Ok(if v == -128 { 2 } else { 3 }) }
+    fn visit_u64(&mut self, v: u64) -> Result<i32, Error> { Ok(if v == 256 { 4 } else { 5 }) }
+    fn visit_f64(&mut self, v: f64) -> Result<i32, Error> { Ok(if v == 0.5 { 6 } else { 7 }) }
+    fn visit_u128(&mut self, v: u128) -> Result<i32, Error> {
+        Ok(if v == 18446744073709551616u128 { 8 } else { 9 })
+    }
+}
+
+fn callbacks() -> u8 {
+    let mut doc = Document::<12, 96>::new();
+    let data = ((), -128i16, 256u32, 0.5f64, 18446744073709551616u128, true);
+    if let Err(_) = to_value(&data, &mut doc) { return 125; }
+    let root = match doc.root() { Ok(v) => v, Err(_) => return 126 };
+    let mut visitor = Scalar {};
+    let null = match root.get_index(0) { Ok(v) => v, _ => return 127 };
+    let signed = match root.get_index(1) { Ok(v) => v, _ => return 128 };
+    let unsigned = match root.get_index(2) { Ok(v) => v, _ => return 129 };
+    let float = match root.get_index(3) { Ok(v) => v, _ => return 130 };
+    let wide = match root.get_index(4) { Ok(v) => v, _ => return 131 };
+    let flag = match root.get_index(5) { Ok(v) => v, _ => return 132 };
+    match null.deserialize_option(&mut visitor) { Ok(1) => {}, _ => return 133 }
+    match signed.deserialize_option(&mut visitor) { Ok(-128) => {}, _ => return 134 }
+    match signed.deserialize_newtype_struct(&mut visitor) { Ok(2) => {}, _ => return 135 }
+    match signed.deserialize_any(&mut visitor) { Ok(2) => {}, _ => return 136 }
+    match unsigned.deserialize_any(&mut visitor) { Ok(4) => {}, _ => return 137 }
+    match unsigned.deserialize_u16(&mut visitor) { Ok(4) => {}, _ => return 138 }
+    match unsigned.deserialize_u8(&mut visitor) { Err(Error::Number) => {}, _ => return 139 }
+    match float.deserialize_f32(&mut visitor) { Ok(6) => {}, _ => return 140 }
+    match float.deserialize_any(&mut visitor) { Ok(6) => {}, _ => return 141 }
+    match wide.deserialize_any(&mut visitor) { Ok(8) => {}, _ => return 142 }
+    match flag.deserialize_any(&mut visitor) { Err(Error::TypeMismatch) => 0, _ => 143 }
+}
+
+#[derive(ravel::Serialize, ravel::Deserialize, Drop)]
+enum Tag { Empty, Count, Pair, Named }
+
+#[derive(Drop)]
+struct DecodeTag {}
+impl ravel::DeserializeSeed for DecodeTag {
+    type Value = Tag;
+    fn deserialize<D: Deserializer>(self, input: &D) -> Result<Tag, Error> {
+        Tag::deserialize(input)
+    }
+}
+
+#[derive(Drop)]
+struct Evaluate { seeded: bool }
+
+impl Visitor<i32> for Evaluate {
+    fn visit_enum<D: Deserializer>(&mut self, data: ravel::de::EnumAccess<'_, D>) -> Result<i32, Error> {
+        let parsed = if self.seeded { data.variant_seed(DecodeTag {}) } else { data.variant::<Tag>() };
+        let (tag, body) = match parsed { Ok(pair) => pair, Err(e) => return Err(e) };
+        match tag {
+            Tag::Empty => match body.unit_variant() { Ok(()) => Ok(0), Err(e) => Err(e) },
+            Tag::Count => if self.seeded { body.newtype_variant_seed(Scale { factor: 2 }) }
+                else { body.newtype_variant::<i32>() },
+            Tag::Pair => body.tuple_variant(2, &mut Total {}),
+            Tag::Named => body.struct_variant(&mut Total {}),
+        }
+    }
+}
+
+#[derive(ravel::Serialize, Drop)]
+enum Operation { Empty, Count(i32), Pair(i32, i32), Named { a: i32, b: i32 } }
+
+fn evaluate<T: ravel::Serialize>(value: &T, seeded: bool) -> Result<i32, Error> {
+    let mut doc = Document::<16, 64>::new();
+    if let Err(e) = to_value(value, &mut doc) { return Err(e); }
+    let root = match doc.root() { Ok(v) => v, Err(e) => return Err(e) };
+    root.deserialize_enum(&mut Evaluate { seeded })
+}
+
+fn tagged() -> u8 {
+    match evaluate(&Operation::Empty, false) { Ok(0) => {}, _ => return 201 }
+    match evaluate(&Operation::Empty, true) { Ok(0) => {}, _ => return 202 }
+    match evaluate(&Operation::Count(7), true) { Ok(14) => {}, _ => return 203 }
+    match evaluate(&Operation::Count(7), false) { Ok(7) => {}, _ => return 204 }
+    match evaluate(&Operation::Pair(3, 7), true) { Ok(10) => {}, _ => return 205 }
+    match evaluate(&Operation::Named { a: 1, b: 2 }, false) { Ok(3) => {}, _ => return 206 }
+    match evaluate(&Tag::Count, false) { Err(Error::TypeMismatch) => {}, _ => return 207 }
+    match evaluate(&false, true) { Err(Error::TypeMismatch) => {}, _ => return 208 }
+    0
+}
+
+fn binary() -> u8 {
+    let data = match ravel::ByteBuf::from_bytes(&[255u8, 0, 7, 99], 3) { Ok(v) => v, _ => return 151 };
+    let mut doc = Document::<8, 32>::new();
+    if let Err(_) = to_value(&data, &mut doc) { return 152; }
+    let root = match doc.root() { Ok(v) => v, _ => return 153 };
+    let got = match ravel::ByteBuf::<3>::deserialize(&root) { Ok(v) => v, _ => return 154 };
+    if got.len() != 3 || got.as_bytes()[0] != 255 || got.as_bytes()[2] != 7 { return 155; }
+    match ravel::ByteBuf::<2>::deserialize(&root) { Err(Error::Capacity) => {}, _ => return 156 }
+    match ravel::ByteBuf::from_bytes(b"x", 2) { Err(Error::Capacity) => {}, _ => return 157 }
+    if let Err(_) = to_value(&[256u16], &mut doc) { return 158; }
+    let invalid = match doc.root() { Ok(v) => v, _ => return 159 };
+    match ravel::ByteBuf::<1>::deserialize(&invalid) { Err(Error::Number) => 0, _ => 160 }
 }

@@ -1,0 +1,82 @@
+//! Serde field renaming starts with a snake_case identifier. Field rules
+//! differ from enum variant rules, particularly for lowercase.
+use crate::{Error, Text};
+
+#[derive(Copy, Drop)]
+pub enum Rule { Identity, Upper, Pascal, Camel, Kebab, ScreamingKebab }
+impl Clone for Rule { fn clone(&self) -> Self { *self } }
+
+
+pub fn field(rule: Rule, mut bytes: [u8; 128], len: usize) -> Result<Text, Error> {
+    if len > 128 { return Err(Error::Capacity); }
+    let mut read = 0usize;
+    let mut used = 0usize;
+    let mut first = true;
+    while read < len {
+        let mut b = bytes[read];
+        read += 1;
+        let mut upper = false;
+        match rule {
+            Rule::Identity => {},
+            Rule::Upper => upper = true,
+            Rule::Kebab => if b == 95 { b = 45; },
+            Rule::ScreamingKebab => { upper = true; if b == 95 { b = 45; } },
+            _ => {
+                if b == 95 { first = true; continue; }
+                upper = first;
+                if let Rule::Camel = rule {
+                    if used == 0 {
+                        upper = false;
+                        if b >= 65 && b <= 90 { b += 32; }
+                    }
+                }
+                first = false;
+            }
+        }
+        if upper && b >= 97 && b <= 122 { b -= 32; }
+        bytes[used] = b;
+        used += 1;
+    }
+    Text::from_bytes(&bytes, used)
+}
+
+#[derive(Copy, Drop)]
+pub enum VariantRule { Lower, Upper, Pascal, Camel, Snake, ScreamingSnake, Kebab, ScreamingKebab }
+impl Clone for VariantRule { fn clone(&self) -> Self { *self } }
+
+
+/// Serde starts a new word at every uppercase letter, including acronyms.
+/// Separator insertion may expand an otherwise valid 128-byte identifier.
+pub fn variant(rule: VariantRule, bytes: &[u8; 128], len: usize) -> Result<([u8; 128], usize), Error> {
+    if len > 128 { return Err(Error::Capacity); }
+    let mut out = [0u8; 128];
+    let mut pos = 0usize;
+    let mut i = 0usize;
+    while i < len {
+        let mut b = bytes[i];
+        let capital = b >= b'A' && b <= b'Z';
+        let separator = match rule {
+            VariantRule::Snake | VariantRule::ScreamingSnake => b'_',
+            VariantRule::Kebab | VariantRule::ScreamingKebab => b'-',
+            _ => 0u8,
+        };
+        if separator != 0 && i != 0 && capital {
+            if pos >= 128 { return Err(Error::Capacity); }
+            out[pos] = separator;
+            pos += 1;
+        }
+        match rule {
+            VariantRule::Lower | VariantRule::Snake | VariantRule::Kebab => if capital { b += 32; },
+            VariantRule::Upper | VariantRule::ScreamingSnake | VariantRule::ScreamingKebab =>
+                if b >= b'a' && b <= b'z' { b -= 32; },
+            VariantRule::Camel => if i == 0 && capital { b += 32; },
+            VariantRule::Pascal => {},
+        }
+        if separator == b'-' && b == b'_' { b = b'-'; }
+        if pos >= 128 { return Err(Error::Capacity); }
+        out[pos] = b;
+        pos += 1;
+        i += 1;
+    }
+    Ok((out, pos))
+}

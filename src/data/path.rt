@@ -1,0 +1,151 @@
+//! Track child errors during one synchronous, borrowed document decode.
+use super::{Document, ValueRef, Kind};
+use crate::{Error, Text, Deserialize, Deserializer};
+use core::cell::UnsafeCell;
+
+#[derive(Copy, Drop)]
+pub struct Path { bytes: [u8; 128], len: usize, overflow: bool }
+impl Clone for Path { fn clone(&self) -> Self { *self } }
+
+
+impl Path {
+    pub fn new() -> Self { Path { bytes: [0u8; 128], len: 0, overflow: false } }
+    pub fn as_bytes(&self) -> &[u8; 128] { &self.bytes }
+    pub fn len(&self) -> usize { self.len }
+    pub fn is_truncated(&self) -> bool { self.overflow }
+    fn push(&mut self, byte: u8) {
+        if self.overflow { return; }
+        if self.len == 128 {
+            // Never expose a partial UTF-8 segment as a complete path.
+            self.len = 0;
+            self.overflow = true;
+            return;
+        }
+        self.bytes[self.len] = byte;
+        self.len += 1;
+    }
+    fn index(&mut self, n: usize) {
+        if n >= 10 { self.index(n / 10); }
+        self.push(48 + (n % 10) as u8);
+    }
+}
+
+#[derive(Drop)]
+pub struct PathError {
+    pub error: Error,
+    pub path: Path,
+    // Zero-based preorder token, counting keys and container end markers.
+    start: usize,
+    end: usize,
+}
+impl PathError {
+    pub fn into_inner(self) -> Error { self.error }
+    pub fn start_token(&self) -> usize { self.start }
+    pub fn end_token(&self) -> usize { self.end }
+}
+
+impl<const E: usize, const B: usize> Document<E, B> {
+    pub(super) fn failure(&self, target: usize, error: Error) -> PathError {
+        let mut path = Path::new();
+        if target >= self.count { return PathError { error, path, start: 0, end: 0 }; }
+        let mut at = 0usize;
+        while at < target {
+            let mut child = at + 1;
+            let mut index = 0usize;
+            match self.nodes[at].kind {
+                Kind::Array => {
+                    while self.nodes[child].after <= target {
+                        child = self.nodes[child].after;
+                        index += 1;
+                    }
+                    path.push(91);
+                    path.index(index);
+                    path.push(93);
+                }
+                Kind::Object => {
+                    while self.nodes[child + 1].after <= target { child = self.nodes[child + 1].after; }
+                    let key = self.nodes[child];
+                    if path.len > 0 { path.push(46); }
+                    let mut i = 0usize;
+                    while i < key.len { path.push(self.bytes[key.start + i]); i += 1; }
+                    if child < target { child += 1; }
+                }
+                _ => break,
+            }
+            at = child;
+        }
+        PathError { error, path, start: target, end: self.nodes[target].after - 1 }
+    }
+}
+
+// The cursor lives on the stack of from_value_with_path. It never crosses
+// a suspension or escapes into the output. No reference into the cell is
+// held across a call to user code.
+#[derive(Drop)]
+struct Cursor { index: UnsafeCell<usize> }
+impl Cursor {
+    fn read(&self) -> usize { unsafe { *self.index.get() } }
+    fn write(&self, index: usize) { unsafe { *self.index.get() = index; } }
+}
+
+#[derive(Drop)]
+struct Tracked<'a, const E: usize, const B: usize> {
+    value: ValueRef<'a, E, B>,
+    cursor: &'a Cursor,
+}
+
+impl<'a, const E: usize, const B: usize> Deserializer for Tracked<'a, E, B> {
+    fn deserialize_value<T: Deserialize>(&self) -> Result<T, Error> {
+        self.deserialize_with::<T>(T::deserialize::<Self>)
+    }
+    fn deserialize_with<T>(&self, decode: fn(&Self) -> Result<T, Error>) -> Result<T, Error> {
+        let previous = self.cursor.read();
+        self.cursor.write(E);
+        match decode(self) {
+            Ok(v) => { self.cursor.write(previous); Ok(v) }
+            Err(e) => {
+                if self.cursor.read() == E { self.cursor.write(self.value.index); }
+                Err(e)
+            }
+        }
+    }
+    fn get<const N: usize>(&self, key: &[u8; N], len: usize) -> Result<Self, Error> {
+        match self.value.get(key, len) {
+            Ok(value) => Ok(Tracked { value, cursor: self.cursor }), Err(e) => Err(e),
+        }
+    }
+    fn get_index(&self, i: usize) -> Result<Self, Error> {
+        match self.value.get_index(i) {
+            Ok(value) => Ok(Tracked { value, cursor: self.cursor }), Err(e) => Err(e),
+        }
+    }
+    fn get_entry(&self, i: usize) -> Result<(Self, Self), Error> {
+        match self.value.get_entry(i) {
+            Ok((k, v)) => Ok((Tracked { value: k, cursor: self.cursor }, Tracked { value: v, cursor: self.cursor })),
+            Err(e) => Err(e),
+        }
+    }
+    fn kind(&self) -> Kind { self.value.kind() }
+    fn len(&self) -> usize { self.value.len() }
+    fn copy_to<const N: usize>(&self, out: &mut [u8; N]) -> Result<usize, Error> { self.value.copy_to(out) }
+    fn as_str(&self) -> Result<Text, Error> { self.value.as_str() }
+    fn as_bool(&self) -> Result<bool, Error> { self.value.as_bool() }
+    fn as_i64(&self) -> Result<i64, Error> { self.value.as_i64() }
+    fn as_u64(&self) -> Result<u64, Error> { self.value.as_u64() }
+    fn as_i128(&self) -> Result<i128, Error> { self.value.as_i128() }
+    fn as_u128(&self) -> Result<u128, Error> { self.value.as_u128() }
+    fn as_f32(&self) -> Result<f32, Error> { self.value.as_f32() }
+    fn as_f64(&self) -> Result<f64, Error> { self.value.as_f64() }
+}
+
+pub fn from_value_with_path<T: Deserialize, const E: usize, const B: usize>(
+    doc: &Document<E, B>,
+) -> Result<T, PathError> {
+    let value = match doc.root() { Ok(v) => v, Err(e) => return Err(doc.failure(E, e)) };
+    let cursor = Cursor { index: UnsafeCell::new(E) };
+    let root = Tracked { value, cursor: &cursor };
+    match root.deserialize_value::<T>() {
+        Ok(v) => Ok(v),
+        Err(e) => Err(doc.failure(cursor.read(), e)),
+    }
+}

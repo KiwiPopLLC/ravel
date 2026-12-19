@@ -1,0 +1,102 @@
+use ravel::SerializerExt;
+use ravel::{Serialize, Serializer, Document, Error, Sequence, Map, Text, from_value};
+use ravel::ser::Iterator;
+use core::option::Option::{Some, None};
+
+#[derive(Drop)]
+struct Range { next_value: u32, end: u32 }
+impl Iterator for Range {
+    type Item = u32;
+    fn next(&mut self) -> core::option::Option<u32> {
+        if self.next_value == self.end { return None; }
+        self.next_value += 1;
+        Some(self.next_value)
+    }
+}
+
+#[derive(Drop)]
+struct Item { n: u32 }
+impl Serialize for Item {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        if self.n == 2 { return Err(Error::Number); }
+        s.serialize_u32(self.n)
+    }
+}
+
+#[derive(Drop)]
+struct Pairs { range: Range }
+impl Iterator for Pairs {
+    type Item = (Text, Item);
+    fn next(&mut self) -> core::option::Option<Self::Item> {
+        let n = match self.range.next() { Some(n) => n, None => return None };
+        let key = match Text::from_bytes(&[b'a' + n as u8], 1) { Ok(t) => t, _ => return None };
+        Some((key, Item { n }))
+    }
+}
+
+pub fn run() -> u8 {
+    let code = display(); if code != 0 { return code; }
+    let mut doc = Document::<16, 64>::new();
+    let mut range = Range { next_value: 0, end: 3 };
+    if let Err(_) = doc.collect_seq(&mut range) { return 1; }
+    let values: Sequence<u32, 3> = match from_value(&doc) { Ok(v) => v, _ => return 2 };
+    let mut it = values.iter();
+    match it.next_back() { Some(v) => if *v != 3 { return 3; }, _ => return 4 }
+    doc.clear();
+    if let Err(_) = doc.collect_seq(&mut it) { return 5; }
+    if it.len() != 0 { return 6; }
+    let pair: Result<(u32, u32), Error> = from_value(&doc);
+    match pair { Ok((1, 2)) => {}, _ => return 7 }
+    doc.clear();
+    if let Err(_) = doc.collect_seq(&mut range) { return 8; }
+    let empty: Sequence<u32, 1> = match from_value(&doc) { Ok(v) => v, _ => return 9 };
+    if empty.len() != 0 { return 10; }
+    doc.clear();
+    let mut entries = Pairs { range: Range { next_value: 0, end: 4 } };
+    match doc.collect_map(&mut entries) { Err(Error::Number) => {}, _ => return 11 }
+    if entries.range.next_value != 2 || doc.complete() { return 12; }
+    doc.clear();
+    if let Err(_) = doc.collect_map(&mut entries) { return 13; }
+    let map: Map<u32, 2> = match from_value(&doc) { Ok(v) => v, _ => return 14 };
+    let mut it = map.iter();
+    match it.next_back() { Some((_, v)) => if *v != 4 { return 15; }, _ => return 16 }
+    doc.clear();
+    if let Err(_) = doc.collect_map(&mut it) { return 17; }
+    if it.len() != 0 { return 18; }
+    let mut small = Document::<2, 16>::new();
+    let mut too_many = Range { next_value: 0, end: 20 };
+    match small.collect_seq(&mut too_many) { Err(Error::Capacity) => {}, _ => return 19 }
+    if too_many.next_value > 2 { return 20; }
+    0
+}
+
+#[derive(Drop)]
+struct Chunk { mode: u8 }
+impl ravel::ser::Display for Chunk {
+    fn fmt(&self, f: &mut ravel::ser::Formatter) -> Result<(), Error> {
+        if self.mode == 0 { return f.write_str(&[255u8], 1); }
+        if let Err(e) = f.write_str(&[97u8; 4096], 4096) { return Err(e); }
+        if self.mode == 1 { return f.write(&true); }
+        Ok(())
+    }
+}
+
+fn display() -> u8 {
+    let mut doc = Document::<8, 4096>::new();
+    match doc.collect_str(&Chunk { mode: 0 }) { Err(Error::InvalidUtf8(0)) => {}, _ => return 70 }
+    match doc.collect_str(&Chunk { mode: 1 }) { Err(Error::Capacity) => {}, _ => return 71 }
+    if let Err(_) = doc.collect_str(&Chunk { mode: 2 }) { return 72; }
+    if !doc.complete() { return 73; }
+    doc.clear();
+    match doc.serialize_tuple_variant(b"T", 2) { Err(Error::Index) => {}, _ => return 74 }
+    if let Err(_) = doc.serialize_struct_variant(b"V", 1) { return 75; }
+    if let Err(_) = doc.serialize_field(b"ok", &true) { return 76; }
+    if let Err(_) = doc.end_variant() { return 77; }
+    if !doc.complete() { return 78; }
+    doc.clear();
+    if let Err(_) = doc.serialize_tuple_variant(b"T", 1) { return 79; }
+    if let Err(_) = doc.collect_str(&-23i64) { return 80; }
+    if let Err(_) = doc.end_variant() { return 81; }
+    if !doc.complete() { return 82; }
+    0
+}

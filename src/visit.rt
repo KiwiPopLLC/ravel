@@ -5,8 +5,54 @@ use crate::{DeserializerExt, Error, Deserialize, Deserializer, Kind, Optional};
 pub trait Visitor<T> {
     fn visit_unit(&mut self) -> Result<T, Error> { Err(Error::TypeMismatch) }
     fn visit_bool(&mut self, value: bool) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_char(&mut self, value: char) -> Result<T, Error> {
+        // Serde forwards the scalar as a temporary UTF-8 string by default.
+        let mut doc = crate::Document::<1, 4>::new();
+        if let Err(e) = crate::Serializer::serialize_char(&mut doc, value) { return Err(e); }
+        match doc.root() { Ok(view) => self.visit_str(&view), Err(e) => Err(e) }
+    }
     fn visit_str<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { Err(Error::TypeMismatch) }
-    fn visit_number<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_borrowed_str<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> {
+        self.visit_str(input)
+    }
+    fn visit_string<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> {
+        self.visit_str(input)
+    }
+    fn visit_bytes<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_borrowed_bytes<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { self.visit_bytes(input) }
+    fn visit_byte_buf<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { self.visit_bytes(input) }
+    fn visit_none(&mut self) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_some<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_newtype_struct<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> {
+        Err(Error::TypeMismatch)
+    }
+
+    /// Preserve a custom decimal visitor's access to the original spelling.
+    /// The default dispatch uses the narrowest lossless integer category.
+    fn visit_number<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> {
+        if let Ok(v) = input.as_u64() { return self.visit_u64(v); }
+        if let Ok(v) = input.as_i64() { return self.visit_i64(v); }
+        if let Ok(v) = input.as_u128() { return self.visit_u128(v); }
+        if let Ok(v) = input.as_i128() { return self.visit_i128(v); }
+        match input.as_f64() { Ok(v) => self.visit_f64(v), Err(e) => Err(e) }
+    }
+
+    fn visit_i8(&mut self, value: i8) -> Result<T, Error> { self.visit_i64(value as i64) }
+    fn visit_i16(&mut self, value: i16) -> Result<T, Error> { self.visit_i64(value as i64) }
+    fn visit_i32(&mut self, value: i32) -> Result<T, Error> { self.visit_i64(value as i64) }
+    fn visit_i64(&mut self, value: i64) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_i128(&mut self, value: i128) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_u8(&mut self, value: u8) -> Result<T, Error> { self.visit_u64(value as u64) }
+    fn visit_u16(&mut self, value: u16) -> Result<T, Error> { self.visit_u64(value as u64) }
+    fn visit_u32(&mut self, value: u32) -> Result<T, Error> { self.visit_u64(value as u64) }
+    fn visit_u64(&mut self, value: u64) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_u128(&mut self, value: u128) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_f32(&mut self, value: f32) -> Result<T, Error> { self.visit_f64(value as f64) }
+    fn visit_f64(&mut self, value: f64) -> Result<T, Error> { Err(Error::TypeMismatch) }
+
+    fn visit_enum<D: Deserializer>(&mut self, data: EnumAccess<'_, D>) -> Result<T, Error> {
+        Err(Error::TypeMismatch)
+    }
     fn visit_seq<D: Deserializer>(&mut self, seq: &mut SeqAccess<'_, D>) -> Result<T, Error> {
         Err(Error::TypeMismatch)
     }
@@ -16,16 +62,23 @@ pub trait Visitor<T> {
 }
 
 #[derive(Drop)]
-pub struct SeqAccess<'a, D> { input: &'a D, at: usize }
+pub struct SeqAccess<'a, D> { input: &'a D, at: usize, len: usize }
 
 impl<'a, D: Deserializer> SeqAccess<'a, D> {
-    pub fn size_hint(&self) -> usize {
-        let len = self.input.len();
-        if self.at < len { len - self.at } else { 0 }
+    pub fn size_hint(&self) -> usize { if self.at < self.len { self.len - self.at } else { 0 } }
+
+    pub fn next_element_seed<S: crate::DeserializeSeed + Drop>(&mut self, seed: S)
+        -> Result<Optional<S::Value>, Error> {
+        if self.at >= self.len { return Ok(Optional::None); }
+        let item = match self.input.get_index(self.at) { Ok(v) => v, Err(e) => return Err(e) };
+        match seed.deserialize(&item) {
+            Ok(value) => { self.at += 1; Ok(Optional::Some(value)) }
+            Err(e) => Err(e),
+        }
     }
 
     pub fn next_element<T: Deserialize>(&mut self) -> Result<Optional<T>, Error> {
-        if self.at >= self.input.len() { return Ok(Optional::None); }
+        if self.at >= self.len { return Ok(Optional::None); }
         let it = match self.input.element(self.at) { Ok(v) => v, Err(e) => return Err(e) };
         self.at += 1;
         Ok(Optional::Some(it))
@@ -33,7 +86,7 @@ impl<'a, D: Deserializer> SeqAccess<'a, D> {
 }
 
 #[derive(Drop)]
-pub struct MapAccess<'a, D> { input: &'a D, at: usize }
+pub struct MapAccess<'a, D> { input: &'a D, at: usize, pending: bool }
 
 impl<'a, D: Deserializer> MapAccess<'a, D> {
     pub fn size_hint(&self) -> usize {
@@ -41,17 +94,74 @@ impl<'a, D: Deserializer> MapAccess<'a, D> {
         if self.at < len { len - self.at } else { 0 }
     }
 
-    pub fn next_entry<K: Deserialize, V: Deserialize>(&mut self) -> Result<Optional<(K, V)>, Error> {
+    /// A key must be followed by its value. A failed conversion leaves the
+    /// cursor in place so the visitor can retry with another type.
+    pub fn next_key<K: Deserialize>(&mut self) -> Result<Optional<K>, Error> {
+        if self.pending { return Err(Error::Unbalanced); }
         if self.at >= self.input.len() { return Ok(Optional::None); }
         let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
-        let k = match K::deserialize(&pair.0) { Ok(v) => v, Err(e) => return Err(e) };
-        let v = match V::deserialize(&pair.1) { Ok(v) => v, Err(e) => return Err(e) };
+        match pair.0.deserialize_value::<K>() {
+            Ok(key) => { self.pending = true; Ok(Optional::Some(key)) }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn next_value<V: Deserialize>(&mut self) -> Result<V, Error> {
+        if !self.pending { return Err(Error::Unbalanced); }
+        let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
+        match pair.1.deserialize_value::<V>() {
+            Ok(value) => {
+                self.pending = false;
+                self.at += 1;
+                Ok(value)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn next_key_seed<S: crate::DeserializeSeed + Drop>(&mut self, seed: S)
+        -> Result<Optional<S::Value>, Error> {
+        if self.pending { return Err(Error::Unbalanced); }
+        if self.at >= self.input.len() { return Ok(Optional::None); }
+        let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
+        match seed.deserialize(&pair.0) {
+            Ok(key) => { self.pending = true; Ok(Optional::Some(key)) }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn next_value_seed<S: crate::DeserializeSeed + Drop>(&mut self, seed: S)
+        -> Result<S::Value, Error> {
+        if !self.pending { return Err(Error::Unbalanced); }
+        let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
+        match seed.deserialize(&pair.1) {
+            Ok(value) => {
+                self.pending = false;
+                self.at += 1;
+                Ok(value)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn next_entry<K: Deserialize + Drop, V: Deserialize>(&mut self) -> Result<Optional<(K, V)>, Error> {
+        if self.pending { return Err(Error::Unbalanced); }
+        if self.at >= self.input.len() { return Ok(Optional::None); }
+        let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
+        let k = match pair.0.deserialize_value::<K>() { Ok(v) => v, Err(e) => return Err(e) };
+        let v = match pair.1.deserialize_value::<V>() { Ok(v) => v, Err(e) => return Err(e) };
         self.at += 1;
         Ok(Optional::Some((k, v)))
     }
 }
 
-pub(crate) fn dispatch<'a, D: Deserializer + 'a, T, V: Visitor<T>>(input: &'a D, visitor: &mut V) -> Result<T, Error> {
+pub(crate) fn sequence<D: Deserializer, T, V: Visitor<T>>(input: &D, visitor: &mut V) -> Result<T, Error> {
+    let len = match input.sequence_len() { Ok(n) => n, Err(e) => return Err(e) };
+    let mut seq = SeqAccess { input, at: 0, len };
+    visitor.visit_seq(&mut seq)
+}
+
+pub(crate) fn dispatch<D: Deserializer, T, V: Visitor<T>>(input: &D, visitor: &mut V) -> Result<T, Error> {
     match input.kind() {
         Kind::Null => visitor.visit_unit(),
         Kind::Bool => match input.as_bool() {
@@ -59,15 +169,97 @@ pub(crate) fn dispatch<'a, D: Deserializer + 'a, T, V: Visitor<T>>(input: &'a D,
             Err(e) => Err(e),
         }
         Kind::Number => visitor.visit_number(input),
-        Kind::String => visitor.visit_str(input),
-        Kind::Array => {
-            let mut seq = SeqAccess { input, at: 0 };
-            visitor.visit_seq(&mut seq)
-        }
+        Kind::String => visitor.visit_borrowed_str(input),
+        Kind::Array => sequence(input, visitor),
         Kind::Object => {
-            let mut map = MapAccess { input, at: 0 };
+            let mut map = MapAccess { input, at: 0, pending: false };
             visitor.visit_map(&mut map)
         }
         Kind::End => Err(Error::Unbalanced),
+    }
+}
+
+/// An externally tagged enum. Only a bare string has no payload.
+#[derive(Drop)]
+pub struct EnumAccess<'a, D> { input: &'a D }
+
+#[derive(Drop)]
+pub struct VariantAccess<D> { payload: core::option::Option<D> }
+
+pub(crate) fn tagged<D: Deserializer, T, V: Visitor<T>>(input: &D, visitor: &mut V)
+    -> Result<T, Error> {
+    match input.kind() {
+        Kind::String => {},
+        Kind::Object => if input.len() != 1 { return Err(Error::TypeMismatch); },
+        _ => return Err(Error::TypeMismatch),
+    }
+    visitor.visit_enum(EnumAccess { input })
+}
+
+impl<'a, D: Deserializer> EnumAccess<'a, D> {
+    pub fn variant<T: Deserialize>(self) -> Result<(T, VariantAccess<D>), Error> {
+        if let Kind::String = self.input.kind() {
+            return match T::deserialize(self.input) {
+                Ok(tag) => Ok((tag, VariantAccess { payload: core::option::Option::None })),
+                Err(e) => Err(e),
+            };
+        }
+        let (key, value) = match self.input.get_entry(0) { Ok(pair) => pair, Err(e) => return Err(e) };
+        match key.deserialize_value::<T>() {
+            Ok(tag) => Ok((tag, VariantAccess { payload: core::option::Option::Some(value) })),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn variant_seed<S: crate::DeserializeSeed + Drop>(self, seed: S)
+        -> Result<(S::Value, VariantAccess<D>), Error> {
+        if let Kind::String = self.input.kind() {
+            return match seed.deserialize(self.input) {
+                Ok(tag) => Ok((tag, VariantAccess { payload: core::option::Option::None })),
+                Err(e) => Err(e),
+            };
+        }
+        let (key, value) = match self.input.get_entry(0) { Ok(pair) => pair, Err(e) => return Err(e) };
+        match seed.deserialize(&key) {
+            Ok(tag) => Ok((tag, VariantAccess { payload: core::option::Option::Some(value) })),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl<D: Deserializer> VariantAccess<D> {
+    pub fn unit_variant(self) -> Result<(), Error> {
+        match self.payload {
+            core::option::Option::None => Ok(()),
+            core::option::Option::Some(value) => <() as Deserialize>::deserialize(&value),
+        }
+    }
+
+    pub fn newtype_variant<T: Deserialize>(self) -> Result<T, Error> {
+        match self.payload {
+            core::option::Option::Some(value) => value.deserialize_value::<T>(),
+            core::option::Option::None => Err(Error::TypeMismatch),
+        }
+    }
+
+    pub fn newtype_variant_seed<S: crate::DeserializeSeed + Drop>(self, seed: S) -> Result<S::Value, Error> {
+        match self.payload {
+            core::option::Option::Some(value) => seed.deserialize(&value),
+            core::option::Option::None => Err(Error::TypeMismatch),
+        }
+    }
+
+    pub fn tuple_variant<T, V: Visitor<T>>(self, len: usize, visitor: &mut V) -> Result<T, Error> {
+        match self.payload {
+            core::option::Option::Some(value) => value.deserialize_tuple(len, visitor),
+            core::option::Option::None => Err(Error::TypeMismatch),
+        }
+    }
+
+    pub fn struct_variant<T, V: Visitor<T>>(self, visitor: &mut V) -> Result<T, Error> {
+        match self.payload {
+            core::option::Option::Some(value) => value.deserialize_struct(visitor),
+            core::option::Option::None => Err(Error::TypeMismatch),
+        }
     }
 }

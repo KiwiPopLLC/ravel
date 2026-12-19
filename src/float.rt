@@ -7,8 +7,10 @@ mod print;
 use self::big::Big;
 use crate::{Decimal, Deserialize, Deserializer, Error, Serialize, Serializer};
 
-#[derive(Clone, Copy)]
+#[derive(Copy)]
 struct Format { fraction: i32, bias: i32, sign: u64, infinity: u64 }
+impl Clone for Format { fn clone(&self) -> Self { *self } }
+
 const DOUBLE: Format = Format {
     fraction: 52, bias: 1023, sign: 9223372036854775808, infinity: 9218868437227405312,
 };
@@ -40,7 +42,11 @@ impl Serialize for f32 {
 }
 
 impl Deserialize for f32 {
-    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_f32() }
+    fn is_numeric_or_bool() -> bool { true }
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        input.expect_scalar("f32");
+        input.as_f32()
+    }
 }
 
 pub(crate) fn read_f64<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> Result<f64, Error> {
@@ -67,5 +73,9 @@ impl Serialize for f64 {
 }
 
 impl Deserialize for f64 {
-    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_f64() }
+    fn is_numeric_or_bool() -> bool { true }
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        input.expect_scalar("f64");
+        input.as_f64()
+    }
 }

@@ -1,0 +1,59 @@
+//! Bounded Display adapter for Serializer::collect_str.
+use crate::{Error, Serialize, Serializer, Text};
+
+pub trait Display {
+    fn fmt(&self, out: &mut Formatter) -> Result<(), Error>;
+}
+
+#[derive(Drop)]
+pub struct Formatter { bytes: [u8; 4096], len: usize }
+
+pub(crate) fn collect<S: Serializer, T: Display>(out: &mut S, value: &T) -> Result<(), Error> {
+    let mut text = Formatter { bytes: [0u8; 4096], len: 0 };
+    if let Err(e) = value.fmt(&mut text) { return Err(e); }
+    out.serialize_str(&text.bytes, text.len)
+}
+
+impl Formatter {
+    pub fn write_str<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), Error> {
+        if len > N || len > 4096 - self.len { return Err(Error::Capacity); }
+        let at = crate::utf8_error(bytes, len);
+        if at != len { return Err(Error::InvalidUtf8(at)); }
+        let mut i = 0usize;
+        while i < len {
+            self.bytes[self.len] = bytes[i];
+            self.len += 1;
+            i += 1;
+        }
+        Ok(())
+    }
+
+    pub fn write<T: Display>(&mut self, value: &T) -> Result<(), Error> { value.fmt(self) }
+}
+
+// Reuse the scalar decimal and Unicode conversions. No quoting or escaping
+// happens here. The final serializer receives one complete string.
+impl Serializer for Formatter {
+    fn serialize_str<const N: usize>(&mut self, b: &[u8; N], n: usize) -> Result<(), Error> {
+        self.write_str(b, n)
+    }
+    fn serialize_number<const N: usize>(&mut self, b: &[u8; N], n: usize) -> Result<(), Error> {
+        self.write_str(b, n)
+    }
+    fn serialize_bool(&mut self, v: bool) -> Result<(), Error> {
+        if v { self.write_str(b"true", 4) } else { self.write_str(b"false", 5) }
+    }
+    fn serialize_unit(&mut self) -> Result<(), Error> { Err(Error::TypeMismatch) }
+    fn serialize_map(&mut self) -> Result<(), Error> { Err(Error::TypeMismatch) }
+    fn serialize_seq(&mut self) -> Result<(), Error> { Err(Error::TypeMismatch) }
+    fn end(&mut self) -> Result<(), Error> { Err(Error::TypeMismatch) }
+}
+
+macro_rules! scalar {
+    ($($ty:ty),+) => {
+        $(impl Display for $ty {
+            fn fmt(&self, out: &mut Formatter) -> Result<(), Error> { self.serialize(out) }
+        })+
+    };
+}
+scalar!(bool, char, Text, u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize);

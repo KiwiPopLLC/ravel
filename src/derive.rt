@@ -4,88 +4,27 @@
 #[macro_export]
 macro_rules! Serialize {
     derive() ($vis:vis struct $name:ident $(<$($param:ident),+>)? { $($fv:vis $field:ident: $ty:ty),* $(,)? }) => {
-        $crate::record!(@serialize $name $(<$($param),+>)? $(($field) [])*);
-    };
-    derive() ($vis:vis enum $name:ident { $($variant:ident),+ $(,)? }) => {
-        impl $crate::Serialize for $name {
-            fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
-                match self {
-                    $($name::$variant => {
-                        let tag = $crate::record!(@bytes core::stringify!($variant));
-                        out.serialize_str(&tag.0, tag.1)
-                    },)+
-                }
-            }
-        }
-    };
-    derive() ($vis:vis enum $name:ident { $($variant:ident($ty:ty)),+ $(,)? }) => {
-        impl $crate::Serialize for $name {
-            fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
-                if let Err(e) = out.serialize_map() { return Err(e); }
-                match self {
-                    $($name::$variant(payload) => {
-                        let tag = $crate::record!(@bytes core::stringify!($variant));
-                        if let Err(e) = out.serialize_str(&tag.0, tag.1) { return Err(e); }
-                        if let Err(e) = $crate::SerializerExt::serialize_element(out, payload) { return Err(e); }
-                    },)+
-                }
-                out.end()
-            }
-        }
+        $crate::record!(@serialize [] $name $(<$($param),+>)? $(($field) [])*);
     };
     derive() ($vis:vis struct $name:ident ($fv:vis $ty:ty);) => {
         impl $crate::Serialize for $name {
             fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
-                $crate::SerializerExt::serialize_element(out, &self.0)
+                out.serialize_newtype_struct(&self.0)
             }
         }
     };
-    derive() ($vis:vis enum $name:ident {
-        $($variant:ident $(($payload:ty))? $({ $($field:ident: $ty:ty),* $(,)? })?),+ $(,)?
-    }) => {
-        impl $crate::Serialize for $name {
-            fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
-                $($crate::record!(@variant_write self, out, $name, $variant
-                    $(($payload))? $({ $($field: $ty),* })?);)+
-                Err($crate::Error::UnknownVariant)
-            }
-        }
+    derive() ($vis:vis struct $name:ident ($($fv:vis $ty:ty),+ $(,)?);) => {
+        $crate::record!(@zip [@struct_write $name] ($([] $ty),+));
+    };
+    derive() ($vis:vis enum $name:ident { $($body:tt)* }) => {
+        $crate::record!(@parse_enum [@external_write] [] [] $name { $($body)* });
     };
 }
 
 #[macro_export]
 macro_rules! Deserialize {
     derive() ($vis:vis struct $name:ident $(<$($param:ident),+>)? { $($fv:vis $field:ident: $ty:ty),* $(,)? }) => {
-        $crate::record!(@deserialize $name $(<$($param),+>)? $(($field: $ty) [])*);
-    };
-    derive() ($vis:vis enum $name:ident { $($variant:ident),+ $(,)? }) => {
-        impl $crate::Deserialize for $name {
-            fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
-                let tag = match input.as_str() { Ok(v) => v, Err(e) => return Err(e) };
-                $(
-                    if $crate::record!(@matches tag, $variant) { return Ok($name::$variant); }
-                )+
-                Err($crate::Error::UnknownVariant)
-            }
-        }
-    };
-    derive() ($vis:vis enum $name:ident { $($variant:ident($ty:ty)),+ $(,)? }) => {
-        impl $crate::Deserialize for $name {
-            fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
-                if input.len() != 1 { return Err($crate::Error::TypeMismatch); }
-                let pair = match input.get_entry(0) { Ok(v) => v, Err(e) => return Err(e) };
-                let tag = match pair.0.as_str() { Ok(v) => v, Err(e) => return Err(e) };
-                $(
-                    if $crate::record!(@matches tag, $variant) {
-                        return match <$ty as $crate::Deserialize>::deserialize(&pair.1) {
-                            Ok(v) => Ok($name::$variant(v)),
-                            Err(e) => Err(e),
-                        };
-                    }
-                )+
-                Err($crate::Error::UnknownVariant)
-            }
-        }
+        $crate::record!(@deserialize [] [] $name $(<$($param),+>)? $(($field: $ty) [])*);
     };
     derive() ($vis:vis struct $name:ident ($fv:vis $ty:ty);) => {
         impl $crate::Deserialize for $name {
@@ -96,117 +35,1146 @@ macro_rules! Deserialize {
             }
         }
     };
-    derive() ($vis:vis enum $name:ident {
-        $($variant:ident $(($payload:ty))? $({ $($field:ident: $ty:ty),* $(,)? })?),+ $(,)?
-    }) => {
-        impl $crate::Deserialize for $name {
-            fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
-                let tag = match input.kind() {
-                    $crate::Kind::String => match input.as_str() {
-                        Ok(t) => t, Err(e) => return Err(e),
-                    },
-                    $crate::Kind::Object => {
-                        if input.len() != 1 { return Err($crate::Error::TypeMismatch); }
-                        let pair = match input.get_entry(0) { Ok(v) => v, Err(e) => return Err(e) };
-                        match pair.0.as_str() { Ok(t) => t, Err(e) => return Err(e) }
-                    }
-                    _ => return Err($crate::Error::TypeMismatch),
-                };
-                $(
-                    if $crate::record!(@matches tag, $variant) {
-                        $crate::record!(@variant_read input, $name, $variant
-                            $(($payload))? $({ $($field: $ty),* })?);
-                    }
-                )+
-                Err($crate::Error::UnknownVariant)
-            }
-        }
+    derive() ($vis:vis struct $name:ident ($($fv:vis $ty:ty),+ $(,)?);) => {
+        $crate::record!(@zip [@struct_read $name] ($([] $ty),+));
+    };
+    derive() ($vis:vis enum $name:ident { $($body:tt)* }) => {
+        $crate::record!(@parse_enum [@external_read] [] [] $name { $($body)* });
     };
 }
 
 #[macro_export]
 macro_rules! record {
-    (@variant_write $v:ident, $out:ident, $name:ident, $variant:ident) => {
+    // A one-field struct has a scalar wire representation. Select the
+    // conversion for each direction independently of the field's traits.
+    ($vis:vis struct $name:ident (#[ravel(with = $m:ident $(:: $p:ident)*)] $fv:vis $ty:ty $(,)?);) => {
+        $crate::record!(@scalar [$vis] $name [$fv] $ty, [$m $(:: $p)* ::serialize] [$m $(:: $p)* ::deserialize]);
+    };
+    ($vis:vis struct $name:ident (#[ravel(serialize_with = $f:ident $(:: $p:ident)*
+        $(, deserialize_with = $g:ident $(:: $q:ident)*)?)] $fv:vis $ty:ty $(,)?);) => {
+        $crate::record!(@scalar [$vis] $name [$fv] $ty, [$f $(:: $p)*] [$($g $(:: $q)*)?]);
+    };
+    ($vis:vis struct $name:ident (#[ravel(deserialize_with = $g:ident $(:: $q:ident)*)] $fv:vis $ty:ty $(,)?);) => {
+        $crate::record!(@scalar [$vis] $name [$fv] $ty, [] [$g $(:: $q)*]);
+    };
+    (@scalar [$vis:vis] $name:ident [$fv:vis] $ty:ty, $write:tt $read:tt) => {
+        #[derive(Drop)]
+        $vis struct $name($fv $ty);
+        impl $crate::Serialize for $name {
+            fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
+                let value = &self.0;
+                $crate::record!(@scalar_write out value $write)
+            }
+        }
+        impl $crate::Deserialize for $name {
+            fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
+                match $crate::record!(@scalar_read input $read $ty) {
+                    Ok(v) => Ok($name(v)), Err(e) => Err(e),
+                }
+            }
+        }
+    };
+    (@scalar_write $out:ident $v:ident []) => { $out.serialize_newtype_struct($v) };
+    (@scalar_write $out:ident $v:ident [$($f:tt)+]) => { $($f)+($v, $out) };
+    (@scalar_read $input:ident [] $ty:ty) => { <$ty as $crate::Deserialize>::deserialize($input) };
+    (@scalar_read $input:ident [$($f:tt)+] $ty:ty) => {
+        $crate::Deserializer::deserialize_with::<$ty>($input, $($f)+)
+    };
+
+    ($vis:vis struct $name:ident (
+        $(#[ravel($($first:tt)+)])? $fv:vis $head:ty,
+        $($(#[ravel($($options:tt)+)])? $rv:vis $tail:ty),+ $(,)?
+    );) => {
+        #[derive(Drop)]
+        $vis struct $name($fv $head, $($rv $tail),+);
+        $crate::record!(@zip [@tuple_struct $name] ([$($($first)+)?] $head, $([$($($options)+)?] $tail),+));
+    };
+    (@tuple_struct $name:ident $positions:tt) => {
+        $crate::record!(@struct_write $name $positions);
+        $crate::record!(@struct_read $name $positions);
+    };
+
+    // Normalize enum options once. Separate slots for the discriminant
+    // and field rules keep either rename independent of tag spelling.
+    ($vis:vis enum $name:ident { $($body:tt)* }) => {
+        $crate::record!(@options [] [] [] [] [$vis enum $name { $($body)* }]);
+    };
+    (#[ravel($($options:tt)+)] $vis:vis enum $name:ident { $($body:tt)* }) => {
+        $crate::record!(@options [] [] [] [] [$vis enum $name { $($body)* }] $($options)+ ,);
+    };
+    (@options [] $fields:tt $tag:tt $content:tt $item:tt rename_all = $rule:tt, $($rest:tt)*) => {
+        $crate::record!(@options $rule $fields $tag $content $item $($rest)*);
+    };
+    (@options $rule:tt [] $tag:tt $content:tt $item:tt rename_all_fields = $fields:tt, $($rest:tt)*) => {
+        $crate::record!(@options $rule $fields $tag $content $item $($rest)*);
+    };
+    (@options $rule:tt $fields:tt [] $content:tt $item:tt tag = $tag:literal, $($rest:tt)*) => {
+        $crate::record!(@options $rule $fields [$tag] $content $item $($rest)*);
+    };
+    (@options $rule:tt $fields:tt $tag:tt [] $item:tt content = $content:literal, $($rest:tt)*) => {
+        $crate::record!(@options $rule $fields $tag [$content] $item $($rest)*);
+    };
+    (@options $rule:tt $fields:tt [] [] $item:tt untagged, $($rest:tt)*) => {
+        $crate::record!(@options $rule $fields [untagged] [] $item $($rest)*);
+    };
+    (@options $rule:tt $fields:tt $tag:tt $content:tt [$vis:vis enum $name:ident { $($body:tt)* }] $(,)?) => {
+        $crate::record!(@parse_enum [@define $vis enum $tag $content] $rule $fields $name { $($body)* });
+    };
+
+    // Parse helper attributes once for every representation. Carry the
+    // resolved naming options next to each variant and each named field.
+    (@parse_enum [$($action:tt)*] $rule:tt $fields:tt $name:ident {
+        $($(#[ravel(rename = $wire:literal)])?
+          $(#[ravel(rename($($directions:tt)+))])?
+          $(#[ravel(alias = $alias:literal)])*
+          $(#[ravel(rename_all = $local:tt)])?
+          $(#[ravel(skip $($both:tt)*)])?
+          $(#[ravel(skip_serializing $($ser:tt)*)])?
+          $(#[ravel(skip_deserializing $($de:tt)*)])?
+          $(#[ravel(other $($other:tt)*)])?
+          $(#[ravel(untagged $($bare:tt)*)])?
+          $variant:ident $(($($(#[ravel($($options:tt)+)])? $payload:ty),+ $(,)?))?
+          $({ $( $(#[ravel(rename = $key:literal)])? $(#[ravel(alias = $old:literal)])*
+                 $(#[ravel(with $($adapter:tt)+)])?
+                 $(#[ravel(serialize_with $($encode:tt)+)])?
+                 $(#[ravel(deserialize_with $($decode:tt)+)])?
+                 $(#[ravel(skip = $skip:expr)])?
+                 $(#[ravel(skip_deserializing = $local_value:expr)])?
+                 $(#[ravel(skip_serializing $($tail:tt)*)])?
+                 $(#[ravel(skip_serializing_if = $predicate:ident $(, default = $otherwise:expr)?)])?
+                 $(#[ravel(default = $default:expr)])?
+                 $field:ident: $ty:ty),* $(,)? })?),+ $(,)?
+    }) => {
+        $crate::record!(@group [$($action)*] $name
+            $($(other $($other)*)? $(untagged $($bare)*)? { [$(skip $($both)*)? $(skip_serializing $($ser)*)? $(skip_deserializing $($de)*)?]
+              [$rule [$($wire)? $(($($directions)+))?] [$($alias)*]] [$fields $($local)?] $variant
+              $(($([$($($options)+)?] $payload),+))? $({ $([[$($key)?] [$($old)*] [
+                  $(with $($adapter)+)? $(serialize_with $($encode)+)? $(deserialize_with $($decode)+)?
+                  $(skip = $skip)? $(skip_deserializing = $local_value)?
+                  $(skip_serializing $($tail)*)?
+                  $(skip_serializing_if = $predicate $(, default = $otherwise)?)?
+                  $(default = $default)?
+              ]] $field: $ty),* })?, })+
+        );
+    };
+    // A catch-all must be the last unit variant of a tagged enum.
+    // Reuse the unit decoder so external and adjacent content is checked.
+    (@group [@define $vis:vis enum [$($tag:literal)?] $content:tt] $name:ident
+        $({$($tagged:tt)*})* other { [] $rule:tt $fields:tt $variant:ident, }) => {
+        $crate::record!(@define $vis enum [$($tag)?] $content $name {
+            $($($tagged)*)* [other] $rule $fields $variant,
+        } {});
+    };
+    (@allow $side:ident [other] { $($arm:tt)* }) => { $($arm)* };
+    (@accept [other] $rule:tt $tag:ident, $variant:ident) => { true };
+    (@accept $policy:tt $rule:tt $tag:ident, $variant:ident) => {
+        $crate::record!(@matches $rule $tag, $variant)
+    };
+    // Only a trailing run of variants may omit their tags. Keep the
+    // declaration order for both the enum and the fallback attempts.
+    (@group [$($action:tt)*] $name:ident $({$($tagged:tt)*})* $(untagged {$($bare:tt)*})*) => {
+        $crate::record!($($action)* $name { $($($tagged)*)* } { $($($bare)*)* });
+    };
+    (@define $vis:vis enum $tag:tt $content:tt $name:ident {} { $($bare:tt)+ }) => {
+        $crate::record!(@define $vis enum [untagged] [] $name { $($bare)+ } {});
+    };
+    // Exclude the entire arm during expansion. A skipped payload does
+    // not need to implement the corresponding trait. Declared variants
+    // remain constructible and a skipped write reaches UnknownVariant.
+    (@allow $side:ident [] { $($arm:tt)* }) => { $($arm)* };
+    (@allow $side:ident [skip] $arm:tt) => { () };
+    (@allow write [skip_serializing] $arm:tt) => { () };
+    (@allow read [skip_deserializing] $arm:tt) => { () };
+    (@allow read [skip_serializing] { $($arm:tt)* }) => { $($arm)* };
+    (@allow write [skip_deserializing] { $($arm:tt)* }) => { $($arm)* };
+
+    (@define $vis:vis enum $tag:tt $content:tt $name:ident { $($body:tt)+ } { $($bare:tt)* }) => {
+        $crate::record!(@declare $vis enum $name { $($body)+ $($bare)* });
+        $crate::record!(@representation $tag $content $name { $($body)+ } { $($bare)* });
+    };
+    (@declare $vis:vis enum $name:ident {
+        $($policy:tt $rule:tt $fields:tt $variant:ident $(($($opt:tt $payload:ty),+))?
+          $({ $($key:tt $field:ident: $ty:ty),* })?),+
+        $(,)?
+    }) => {
+        #[derive(Drop)]
+        $vis enum $name { $($variant $(($($payload),+))? $({ $($field: $ty),* })?,)+ }
+    };
+    (@fallback_write $mode:ident {
+        $($policy:tt $rule:tt $fields:tt $variant:ident $(($($opt:tt $payload:ty),+))?
+          $({ $($key:tt $field:ident: $ty:ty),* })?,)*
+    } $v:ident, $out:ident, $name:ident) => {
+        $($crate::record!(@allow write $policy {
+            $crate::record!(@bare_write $mode $fields $v, $out, $name, $variant
+                $(($($opt $payload),+))? $({ $($key $field: $ty),* })?);
+        });)*
+    };
+    // Without fallbacks preserve the original tagged error. Otherwise
+    // isolate early returns and try each alternative on the original view.
+    (@attempt {} $input:ident, $name:ident $body:block) => { $body };
+    (@attempt $bare:tt $input:ident, $name:ident $body:block) => {{
+        fn tagged<RavelInput: $crate::Deserializer>($input: &RavelInput) -> Result<$name, $crate::Error> {
+            $body
+        }
+        if let Ok(value) = tagged($input) { return Ok(value); }
+        $crate::record!(@fallback_read $bare $input, $name)
+    }};
+    (@fallback_read {
+        $($policy:tt $rule:tt $fields:tt $variant:ident $(($($opt:tt $payload:ty),+))?
+          $({ $($key:tt $field:ident: $ty:ty),* })?,)+
+    } $input:ident, $name:ident) => {{
+        $($crate::record!(@allow read $policy {
+            $crate::record!(@bare_read $fields $input, $name, $variant
+                $(($($opt $payload),+))? $({ $($key $field: $ty),* })?);
+        });)+
+        Err($crate::Error::UnknownVariant)
+    }};
+    (@representation [] [] $name:ident $body:tt $bare:tt) => {
+        $crate::record!(@external_write $name $body $bare);
+        $crate::record!(@external_read $name $body $bare);
+    };
+    (@external_write $name:ident {
+        $($policy:tt $rule:tt $fields:tt $variant:ident $(($($opt:tt $payload:ty),+ $(,)?))? $({ $($key:tt $field:ident: $ty:ty),* })?),+ $(,)?
+    } $bare:tt) => {
+        impl $crate::Serialize for $name {
+            fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
+                $crate::record!(@fallback_write whole $bare self, out, $name);
+                $($crate::record!(@allow write $policy {
+                    $crate::record!(@variant_write $rule $fields self, out, $name, $variant
+                        $(($($opt $payload),+))? $({ $($key $field: $ty),* })?);
+                });)+
+                Err($crate::Error::UnknownVariant)
+            }
+        }
+    };
+    (@external_read $name:ident {
+        $($policy:tt $rule:tt $fields:tt $variant:ident $(($($opt:tt $payload:ty),+ $(,)?))? $({ $($key:tt $field:ident: $ty:ty),* })?),+ $(,)?
+    } $bare:tt) => {
+        impl $crate::Deserialize for $name {
+            fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
+                $crate::record!(@attempt $bare input, $name {
+                    let tag = match input.kind() {
+                        $crate::Kind::String => match input.as_str() {
+                            Ok(t) => t, Err(e) => return Err(e),
+                        },
+                        $crate::Kind::Object => {
+                            if input.len() != 1 { return Err($crate::Error::TypeMismatch); }
+                            let pair = match input.get_entry(0) { Ok(v) => v, Err(e) => return Err(e) };
+                            match pair.0.as_str() { Ok(t) => t, Err(e) => return Err(e) }
+                        }
+                        _ => return Err($crate::Error::TypeMismatch),
+                    };
+                    $(
+                        $crate::record!(@allow read $policy {
+                            if $crate::record!(@accept $policy $rule tag, $variant) {
+                                $crate::record!(@variant_read $fields input, $name, $variant
+                                    $(($($opt $payload),+))? $({ $($key $field: $ty),* })?);
+                            }
+                        });
+                    )+
+                    Err($crate::Error::UnknownVariant)
+                })
+            }
+        }
+    };
+    // Internally tagged variants share one object with the tag.
+    (@representation [$tag:literal] [] $name:ident {
+        $($policy:tt $rule:tt $fields:tt $variant:ident $(([] $payload:ty))? $({ $($key:tt $field:ident: $ty:ty),* })?),+ $(,)?
+    } $bare:tt) => {
+        impl $crate::Serialize for $name {
+            fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
+                $crate::record!(@fallback_write whole $bare self, out, $name);
+                $crate::record!(@inside_body whole self, out, $tag, $name {
+                    $($policy $rule $fields $variant $(($payload))? $({ $($key $field: $ty),* })?,)+
+                })
+            }
+            fn serialize_fields<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
+                $crate::record!(@fallback_write fields $bare self, out, $name);
+                $crate::record!(@inside_body fields self, out, $tag, $name {
+                    $($policy $rule $fields $variant $(($payload))? $({ $($key $field: $ty),* })?,)+
+                })
+            }
+        }
+        impl $crate::Deserialize for $name {
+            fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
+                $crate::record!(@attempt $bare input, $name {
+                    let tag_key = $crate::record!(@bytes $tag);
+                    let discriminant = match input.kind() {
+                        $crate::Kind::Object => input.get(&tag_key.0, tag_key.1),
+                        $crate::Kind::Array => input.get_index(0),
+                        _ => return Err($crate::Error::TypeMismatch),
+                    };
+                    let name = match discriminant {
+                        Ok(v) => match v.as_str() { Ok(t) => t, Err(e) => return Err(e) },
+                        Err(e) => return Err(e),
+                    };
+                    $(
+                        $crate::record!(@allow read $policy {
+                            if $crate::record!(@accept $policy $rule name, $variant) {
+                                $crate::record!(@inside_read $fields input, tag_key, $name, $variant
+                                    $(($payload))? $({ $($key $field: $ty),* })?);
+                            }
+                        });
+                    )+
+                    Err($crate::Error::UnknownVariant)
+                })
+            }
+        }
+    };
+    // Begin the object only after selecting a writable variant, so even
+    // a streaming serializer emits no prefix for a rejected value.
+    (@inside_body $mode:ident $v:ident, $out:ident, $tag:literal, $name:ident {
+        $($policy:tt $rule:tt $fields:tt $variant:ident $(($payload:ty))? $({ $($key:tt $field:ident: $ty:ty),* })?,)+
+    }) => {{
+        let tag_key = $crate::record!(@bytes $tag);
+        $(
+            $crate::record!(@allow write $policy {
+                $crate::record!(@inside_write $mode $rule $fields $v, $out, tag_key, $name, $variant
+                    $(($payload))? $({ $($key $field: $ty),* })?);
+            });
+        )+
+        Err($crate::Error::UnknownVariant)
+    }};
+    (@begin_inside whole $out:ident) => {
+        if let Err(e) = $out.serialize_struct() { return Err(e); }
+    };
+    (@begin_inside fields $out:ident) => { () };
+    (@end_inside whole $out:ident) => { $out.end() };
+    (@end_inside fields $out:ident) => { Ok(()) };
+    (@inside_write $mode:ident $rule:tt $fields:tt $v:ident, $out:ident, $key:ident, $name:ident, $variant:ident ($ty:ty)) => {
+        if let $name::$variant(value) = $v {
+            $crate::record!(@begin_inside $mode $out);
+            $crate::record!(@tag_fields $rule $out, $key, $variant);
+            if let Err(e) = <$ty as $crate::Serialize>::serialize_tagged(value, $out) { return Err(e); }
+            return $crate::record!(@end_inside $mode $out);
+        }
+    };
+    (@inside_read $fields:tt $input:ident, $key:ident, $name:ident, $variant:ident ($ty:ty)) => {{
+        return match $crate::tagged::decode($input, &$key.0, $key.1) {
+            Ok(v) => Ok($name::$variant(v)), Err(e) => Err(e),
+        };
+    }};
+    (@inside_write $mode:ident $rule:tt $fields:tt $v:ident, $out:ident, $tag_key:ident, $name:ident, $variant:ident $({ $($key:tt $field:ident: $ty:ty),* })?) => {
+        if let $name::$variant $({ $($field,)* })? = $v {
+            $crate::record!(@begin_inside $mode $out);
+            $crate::record!(@tag_fields $rule $out, $tag_key, $variant);
+            $($(
+                let key = $crate::record!(@field_key $fields $key $field);
+                $crate::record!(@distinct $tag_key, key);
+                $crate::record!(@check_aliases $tag_key, $key);
+                $crate::record!(@emit_field $key $out, key, $field);
+            )*)?
+            return $crate::record!(@end_inside $mode $out);
+        }
+    };
+    (@inside_read $fields:tt $input:ident, $tag_key:ident, $name:ident, $variant:ident $({ $($key:tt $field:ident: $ty:ty),* })?) => {{
+        $($(
+            let key = $crate::record!(@field_key $fields $key $field);
+            $crate::record!(@distinct $tag_key, key);
+            $crate::record!(@check_aliases $tag_key, $key);
+        )*)?
+        if let $crate::Kind::Array = $input.kind() {
+            let mut index = 1usize;
+            let value = $name::$variant $({ $($field: $crate::record!(@enum_pos $key $input, index, $ty),)* })?;
+            if index != $input.len() { return Err($crate::Error::Index); }
+            return Ok(value);
+        }
+        return Ok($name::$variant $({ $($field: $crate::record!(@field_value $fields $key $input, $field: $ty),)* })?);
+    }};
+    (@same_key $a:ident, $b:ident) => {{
+        let mut i = 0usize;
+        while i < $a.1 && i < $b.1 && $a.0[i] == $b.0[i] { i += 1; }
+        i == $a.1 && i == $b.1
+    }};
+    (@distinct $a:ident, $b:ident) => {{
+        if $crate::record!(@same_key $a, $b) { return Err($crate::Error::DuplicateKey); }
+    }};
+
+    // Adjacent tagging puts the discriminant and payload in sibling fields.
+    (@representation [$tag:literal] [$content:literal] $name:ident {
+        $($policy:tt $rule:tt $fields:tt $variant:ident $(($($opt:tt $payload:ty),+ $(,)?))? $({ $($key:tt $field:ident: $ty:ty),* })?),+ $(,)?
+    } $bare:tt) => {
+        impl $crate::Serialize for $name {
+            fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
+                $crate::record!(@fallback_write whole $bare self, out, $name);
+                let key = $crate::record!(@bytes $tag);
+                let data = $crate::record!(@bytes $content);
+                $crate::record!(@distinct key, data);
+                $($crate::record!(@allow write $policy {
+                    $crate::record!(@adj_write $rule $fields self, out, key, data, $name, $variant
+                        $(($($opt $payload),+))? $({ $($key $field: $ty),* })?);
+                });)+
+                Err($crate::Error::UnknownVariant)
+            }
+        }
+        impl $crate::Deserialize for $name {
+            fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
+                $crate::record!(@attempt $bare input, $name {
+                    let key = $crate::record!(@bytes $tag);
+                    let data = $crate::record!(@bytes $content);
+                    $crate::record!(@distinct key, data);
+                    let (discriminant, payload) = match input.kind() {
+                        $crate::Kind::Object => (input.get(&key.0, key.1), input.get(&data.0, data.1)),
+                        $crate::Kind::Array => {
+                            if input.len() != 2 { return Err($crate::Error::Index); }
+                            (input.get_index(0), input.get_index(1))
+                        }
+                        _ => return Err($crate::Error::TypeMismatch),
+                    };
+                    let name = match discriminant {
+                        Ok(v) => match v.as_str() { Ok(t) => t, Err(e) => return Err(e) },
+                        Err(e) => return Err(e),
+                    };
+                    $(
+                        $crate::record!(@allow read $policy {
+                            if $crate::record!(@accept $policy $rule name, $variant) {
+                                $crate::record!(@adj_read $fields payload, $name, $variant
+                                    $(($($opt $payload),+))? $({ $($key $field: $ty),* })?);
+                            }
+                        });
+                    )+
+                    Err($crate::Error::UnknownVariant)
+                })
+            }
+        }
+    };
+    (@tag_start $rule:tt $out:ident, $key:ident, $variant:ident) => {{
+        if let Err(e) = $out.serialize_struct() { return Err(e); }
+        $crate::record!(@tag_fields $rule $out, $key, $variant);
+    }};
+    (@tag_fields $rule:tt $out:ident, $key:ident, $variant:ident) => {{
+        let tag = $crate::record!(@variant_key $rule $variant);
+        if let Err(e) = $out.serialize_str(&$key.0, $key.1) { return Err(e); }
+        if let Err(e) = $out.serialize_str(&tag.0, tag.1) { return Err(e); }
+    }};
+    (@adj_write $rule:tt $fields:tt $v:ident, $out:ident, $key:ident, $data:ident, $name:ident, $variant:ident) => {
         if let $name::$variant = $v {
-            let tag = $crate::record!(@bytes core::stringify!($variant));
+            $crate::record!(@tag_start $rule $out, $key, $variant);
+            return $out.end();
+        }
+    };
+    (@adj_read $fields:tt $payload:ident, $name:ident, $variant:ident) => {{
+        return match $payload {
+            Err($crate::Error::MissingKey) => Ok($name::$variant),
+            Ok(v) => match v.kind() {
+                $crate::Kind::Null => Ok($name::$variant), _ => Err($crate::Error::TypeMismatch),
+            },
+            Err(e) => Err(e),
+        };
+    }};
+    (@adj_write $rule:tt $fields:tt $v:ident, $out:ident, $key:ident, $data:ident, $name:ident, $variant:ident ([] $ty:ty)) => {
+        if let $name::$variant(value) = $v {
+            $crate::record!(@tag_start $rule $out, $key, $variant);
+            if let Err(e) = $out.serialize_str(&$data.0, $data.1) { return Err(e); }
+            if let Err(e) = $crate::SerializerExt::serialize_element($out, value) { return Err(e); }
+            return $out.end();
+        }
+    };
+    (@adj_read $fields:tt $payload:ident, $name:ident, $variant:ident ([] $ty:ty)) => {{
+        let decoded = match $payload {
+            Ok(v) => $crate::Deserializer::deserialize_value::<$ty>(&v),
+            Err($crate::Error::MissingKey) => <$ty as $crate::Deserialize>::missing_field(),
+            Err(e) => return Err(e),
+        };
+        return match decoded { Ok(v) => Ok($name::$variant(v)), Err(e) => Err(e) };
+    }};
+    (@adj_write $rule:tt $fields:tt $v:ident, $out:ident, $key:ident, $data:ident, $name:ident, $variant:ident ($head:tt $first:ty, $($opts:tt $rest:ty),+)) => {
+        $crate::record!(@zip [@adj_tuple $rule $v, $out, $key, $data, $name, $variant] ($head $first, $($opts $rest),+));
+    };
+    (@adj_tuple $rule:tt $v:ident, $out:ident, $key:ident, $data:ident, $name:ident, $variant:ident [$($binding:ident: $opt:tt $ty:ty,)+]) => {
+        if let $name::$variant($($binding),+) = $v {
+            $crate::record!(@tag_start $rule $out, $key, $variant);
+            if let Err(e) = $out.serialize_str(&$data.0, $data.1) { return Err(e); }
+            if let Err(e) = $out.serialize_tuple() { return Err(e); }
+            $($crate::record!(@put_element $out, $binding, $opt);)+
+            if let Err(e) = $out.end() { return Err(e); }
+            return $out.end();
+        }
+    };
+    (@adj_read $fields:tt $payload:ident, $name:ident, $variant:ident ($head:tt $first:ty, $($opts:tt $rest:ty),+)) => {{
+        let content = match $payload { Ok(v) => v, Err(e) => return Err(e) };
+        let body = &content;
+        $crate::record!(@zip [@bare_tuple_read body, $name, $variant] ($head $first, $($opts $rest),+));
+        return Err($crate::Error::TypeMismatch);
+    }};
+    (@adj_write $rule:tt $fields:tt $v:ident, $out:ident, $tag_name:ident, $data:ident, $name:ident, $variant:ident { $($key:tt $field:ident: $ty:ty),* }) => {
+        if let $name::$variant { $($field,)* } = $v {
+            $crate::record!(@tag_start $rule $out, $tag_name, $variant);
+            if let Err(e) = $out.serialize_str(&$data.0, $data.1) { return Err(e); }
+            if let Err(e) = $out.serialize_struct() { return Err(e); }
+            $(
+                let k = $crate::record!(@field_key $fields $key $field);
+                $crate::record!(@emit_field $key $out, k, $field);
+            )*
+            if let Err(e) = $out.end() { return Err(e); }
+            return $out.end();
+        }
+    };
+    (@adj_read $fields:tt $payload:ident, $name:ident, $variant:ident { $($key:tt $field:ident: $ty:ty),* }) => {{
+        let content = match $payload { Ok(v) => v, Err(e) => return Err(e) };
+        let body = &content;
+        if let $crate::Kind::Object = body.kind() {
+            return Ok($name::$variant { $($field: $crate::record!(@field_value $fields $key body, $field: $ty),)* });
+        }
+        return Err($crate::Error::TypeMismatch);
+    }};
+
+    // The input is an immutable view. Failed alternatives leave it intact.
+    (@representation [untagged] [] $name:ident $body:tt {}) => {
+        impl $crate::Serialize for $name {
+            fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
+                $crate::record!(@fallback_write whole $body self, out, $name);
+                Err($crate::Error::UnknownVariant)
+            }
+            fn serialize_fields<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
+                $crate::record!(@fallback_write fields $body self, out, $name);
+                Err($crate::Error::TypeMismatch)
+            }
+        }
+        impl $crate::Deserialize for $name {
+            fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
+                $crate::record!(@fallback_read $body input, $name)
+            }
+        }
+    };
+    (@bare_write fields $fields:tt $v:ident, $out:ident, $name:ident, $variant:ident) => {
+        if let $name::$variant = $v { return Ok(()); }
+    };
+    (@bare_write fields $fields:tt $v:ident, $out:ident, $name:ident, $variant:ident ([] $ty:ty)) => {
+        if let $name::$variant(value) = $v { return $crate::Serialize::serialize_fields(value, $out); }
+    };
+    (@bare_write fields $fields:tt $v:ident, $out:ident, $name:ident, $variant:ident ($head:tt $first:ty, $($opts:tt $rest:ty),+)) => { () };
+    (@bare_write whole $fields:tt $v:ident, $out:ident, $name:ident, $variant:ident) => {
+        if let $name::$variant = $v { return $out.serialize_unit(); }
+    };
+    (@bare_read $fields:tt $input:ident, $name:ident, $variant:ident) => {
+        if let $crate::Kind::Null = $input.kind() { return Ok($name::$variant); }
+    };
+    (@bare_write whole $fields:tt $v:ident, $out:ident, $name:ident, $variant:ident ([] $ty:ty)) => {
+        if let $name::$variant(value) = $v { return $crate::Serialize::serialize(value, $out); }
+    };
+    (@bare_read $fields:tt $input:ident, $name:ident, $variant:ident ([] $ty:ty)) => {
+        if let Ok(value) = <$ty as $crate::Deserialize>::deserialize($input) {
+            return Ok($name::$variant(value));
+        }
+    };
+    (@bare_write whole $fields:tt $v:ident, $out:ident, $name:ident, $variant:ident ($head:tt $first:ty, $($opts:tt $rest:ty),+)) => {
+        $crate::record!(@zip [@bare_tuple_write $v, $out, $name, $variant] ($head $first, $($opts $rest),+));
+    };
+    (@bare_read $fields:tt $input:ident, $name:ident, $variant:ident ($head:tt $first:ty, $($opts:tt $rest:ty),+)) => {
+        $crate::record!(@zip [@bare_tuple_read $input, $name, $variant] ($head $first, $($opts $rest),+));
+    };
+    (@bare_tuple_write $v:ident, $out:ident, $name:ident, $variant:ident [$($binding:ident: $opt:tt $ty:ty,)+]) => {
+        if let $name::$variant($($binding),+) = $v {
+            if let Err(err) = $out.serialize_tuple() { return Err(err); }
+            $($crate::record!(@put_element $out, $binding, $opt);)+
+            return $out.end();
+        }
+    };
+    (@bare_tuple_read $input:ident, $name:ident, $variant:ident [$($binding:ident: $opt:tt $ty:ty,)+]) => {
+        if let Ok(($($binding,)+)) = $crate::record!(@read_tuple $input; $($binding: $opt $ty,)+) {
+            return Ok($name::$variant($($binding),+));
+        }
+    };
+    (@bare_write $mode:ident $fields:tt $v:ident, $out:ident, $name:ident, $variant:ident { $($key:tt $field:ident: $ty:ty),* }) => {
+        if let $name::$variant { $($field,)* } = $v {
+            $crate::record!(@begin_inside $mode $out);
+            $(
+                let key = $crate::record!(@field_key $fields $key $field);
+                $crate::record!(@emit_field $key $out, key, $field);
+            )*
+            return $crate::record!(@end_inside $mode $out);
+        }
+    };
+    (@bare_read $fields:tt $input:ident, $name:ident, $variant:ident { $($key:tt $field:ident: $ty:ty),* }) => {
+        if let $crate::Kind::Object = $input.kind() {
+            if let ($(Ok($field),)*) = ($(
+                $crate::record!(@field_result $fields $key $input, $field: $ty),
+            )*) {
+                return Ok($name::$variant { $($field,)* });
+            }
+        }
+    };
+
+    // A tuple position may override either or both directions. Keep
+    // decoding errors inside @read_tuple for untagged variant fallback.
+    (@put_element $out:ident, $field:ident, [with = $m:ident $(:: $p:ident)* $(, default = $init:expr)?]) => {
+        $crate::record!(@put_element $out, $field, [serialize_with = $m $(:: $p)* ::serialize])
+    };
+    (@put_element $out:ident, $field:ident, [serialize_with = $f:ident $(:: $p:ident)*
+        $(, deserialize_with = $g:ident $(:: $q:ident)*)? $(, default = $init:expr)?]) => {
+        if let Err(e) = $f $(:: $p)*($field, $out) { return Err(e); }
+    };
+    (@put_element $out:ident, $field:ident, [deserialize_with = $g:ident $(:: $q:ident)* $(, default = $init:expr)?]) => {
+        $crate::record!(@put_element $out, $field, [])
+    };
+    (@next_element $input:ident, $size:ident, $index:ident, $ty:ty, [with = $m:ident $(:: $p:ident)* $(, default = $init:expr)?]) => {
+        $crate::record!(@next_element $input, $size, $index, $ty, [deserialize_with = $m $(:: $p)* ::deserialize $(, default = $init)?])
+    };
+    (@next_element $input:ident, $size:ident, $index:ident, $ty:ty, [serialize_with = $f:ident $(:: $p:ident)* $(, $($more:tt)+)?]) => {
+        $crate::record!(@next_element $input, $size, $index, $ty, [$($($more)+)?])
+    };
+    (@next_element $input:ident, $size:ident, $index:ident, $ty:ty, [deserialize_with = $f:ident $(:: $p:ident)* $(, default = $init:expr)?]) => {{
+        if $index < $size {
+            $index += 1;
+            match $input.get_index($index - 1) {
+                Ok(item) => $crate::Deserializer::deserialize_with::<$ty>(&item, $f $(:: $p)*),
+                Err(e) => Err(e),
+            }
+        } else { $crate::record!(@tuple_missing $($init)?) }
+    }};
+    (@put_element $out:ident, $field:ident, [skip = $init:expr]) => { () };
+    (@put_element $out:ident, $field:ident, [skip_serializing $(, default = $init:expr)?]) => { () };
+    (@put_element $out:ident, $field:ident, [skip_serializing_if = $pred:ident $(, default = $init:expr)?]) => {
+        if !$pred($field) { $crate::record!(@put_element $out, $field, []); }
+    };
+    (@put_element $out:ident, $field:ident, [skip_deserializing = $init:expr]) => {
+        $crate::record!(@put_element $out, $field, [])
+    };
+    (@put_element $out:ident, $field:ident, [$(default = $init:expr)?]) => {
+        if let Err(err) = $crate::SerializerExt::serialize_element($out, $field) { return Err(err); }
+    };
+
+    // Preserve the fixed-length precheck and tuple implementation when
+    // no field has attributes.
+    (@read_tuple $input:ident; $($field:ident: [] $ty:ty,)+) => {
+        <($($ty,)+) as $crate::Deserialize>::deserialize($input)
+    };
+    // Keep failures local to this candidate so an untagged enum can try
+    // its next variant. A default is used only at the end of the input.
+    (@read_tuple $input:ident; $($positions:tt)+) => {{
+        match $input.tuple_len() {
+            Err(err) => Err(err),
+            Ok(size) => {
+                let mut index = 0usize;
+                $crate::record!(@take_element $input, size, index, [] $($positions)+)
+            }
+        }
+    }};
+    (@take_element $input:ident, $size:ident, $index:ident, [$($done:ident,)*]
+        $field:ident: $opt:tt $ty:ty, $($tail:tt)*) => {
+        match $crate::record!(@next_element $input, $size, $index, $ty, $opt) {
+            Ok($field) => $crate::record!(@take_element $input, $size, $index, [$($done,)* $field,] $($tail)*),
+            Err(err) => Err(err),
+        }
+    };
+    (@take_element $input:ident, $size:ident, $index:ident, [$($done:ident,)+]) => {
+        if $index == $size { Ok(($($done,)+)) } else { Err($crate::Error::Index) }
+    };
+    (@next_element $input:ident, $size:ident, $index:ident, $ty:ty, [skip = $init:expr]) => { Ok($init) };
+    (@next_element $input:ident, $size:ident, $index:ident, $ty:ty, [skip_deserializing = $init:expr]) => { Ok($init) };
+    (@next_element $input:ident, $size:ident, $index:ident, $ty:ty, [skip_serializing $(, $($more:tt)+)?]) => {
+        $crate::record!(@next_element $input, $size, $index, $ty, [$($($more)+)?])
+    };
+    (@next_element $input:ident, $size:ident, $index:ident, $ty:ty, [skip_serializing_if = $pred:ident $(, $($more:tt)+)?]) => {
+        $crate::record!(@next_element $input, $size, $index, $ty, [$($($more)+)?])
+    };
+    (@next_element $input:ident, $size:ident, $index:ident, $ty:ty, [$(default = $init:expr)?]) => {{
+        if $index < $size {
+            $index += 1;
+            $crate::DeserializerExt::element::<$ty>($input, $index - 1)
+        } else {
+            $crate::record!(@tuple_missing $($init)?)
+        }
+    }};
+    (@tuple_missing) => { Err($crate::Error::Index) };
+    (@tuple_missing $init:expr) => { Ok($init) };
+
+    // Pair tuple field types with local bindings for the variant pattern.
+    (@zip [$($action:tt)*] ($($opt:tt $ty:ty),+)) => {
+        $crate::record!(@zip [$($action)*] [] [a b c d e f g h i j k l m n o p] $($opt $ty,)+);
+    };
+    (@zip [$($action:tt)*] [$($bound:tt)*] [$next:ident $($rest:ident)*] $opt:tt $ty:ty, $($tail:tt)*) => {
+        $crate::record!(@zip [$($action)*] [$($bound)* $next: $opt $ty,] [$($rest)*] $($tail)*);
+    };
+    (@zip [$($action:tt)*] [$($bound:tt)*] [$($rest:ident)*]) => {
+        $crate::record!($($action)* [$($bound)*]);
+    };
+    (@struct_write $name:ident [$($binding:ident: $opt:tt $ty:ty,)+]) => {
+        impl $crate::Serialize for $name {
+            fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
+                let $name($($binding),+) = self;
+                if let Err(err) = out.serialize_tuple_struct() { return Err(err); }
+                $($crate::record!(@put_element out, $binding, $opt);)+
+                out.end()
+            }
+        }
+    };
+    (@width [skip = $init:expr]) => { 0usize };
+    (@width [skip_deserializing = $init:expr]) => { 0usize };
+    (@width $opt:tt) => { 1usize };
+    (@struct_read $name:ident [$($binding:ident: $opt:tt $ty:ty,)+]) => {
+        impl $crate::Deserialize for $name {
+            fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
+                let width = 0usize $(+ $crate::record!(@width $opt))+;
+                if let Err(e) = input.check_tuple_struct_len(width) { return Err(e); }
+                match $crate::record!(@read_tuple input; $($binding: $opt $ty,)+) {
+                    Ok(($($binding,)+)) => Ok($name($($binding),+)), Err(e) => Err(e),
+                }
+            }
+        }
+    };
+    (@tuple_write $rule:tt $v:ident, $out:ident, $name:ident, $variant:ident [$($binding:ident: $opt:tt $ty:ty,)+]) => {
+        if let $name::$variant($($binding),+) = $v {
+            let tag = $crate::record!(@variant_key $rule $variant);
+            if let Err(e) = $crate::SerializerExt::serialize_tuple_variant($out, &tag.0, tag.1) { return Err(e); }
+            $($crate::record!(@put_element $out, $binding, $opt);)+
+            return $crate::SerializerExt::end_variant($out);
+        }
+    };
+    (@tuple_read $input:ident, $name:ident, $variant:ident [$($binding:ident: $opt:tt $ty:ty,)+]) => {{
+        let content = match $input.get_entry(0) { Ok(v) => v.1, Err(e) => return Err(e) };
+        let body = &content;
+        return match $crate::record!(@read_tuple body; $($binding: $opt $ty,)+) {
+            Ok(($($binding,)+)) => Ok($name::$variant($($binding),+)), Err(e) => Err(e),
+        };
+    }};
+    (@variant_write $rule:tt $fields:tt $v:ident, $out:ident, $name:ident, $variant:ident ($head:tt $first:ty, $($opts:tt $rest:ty),+)) => {
+        $crate::record!(@zip [@tuple_write $rule $v, $out, $name, $variant] ($head $first, $($opts $rest),+));
+    };
+    (@variant_read $fields:tt $input:ident, $name:ident, $variant:ident ($head:tt $first:ty, $($opts:tt $rest:ty),+)) => {
+        $crate::record!(@zip [@tuple_read $input, $name, $variant] ($head $first, $($opts $rest),+));
+    };
+    (@variant_write $rule:tt $fields:tt $v:ident, $out:ident, $name:ident, $variant:ident) => {
+        if let $name::$variant = $v {
+            let tag = $crate::record!(@variant_key $rule $variant);
             return $out.serialize_str(&tag.0, tag.1);
         }
     };
-    (@variant_write $v:ident, $out:ident, $name:ident, $variant:ident ($ty:ty)) => {
+    (@variant_write $rule:tt $fields:tt $v:ident, $out:ident, $name:ident, $variant:ident ([] $ty:ty)) => {
         if let $name::$variant(value) = $v {
-            let tag = $crate::record!(@bytes core::stringify!($variant));
+            let tag = $crate::record!(@variant_key $rule $variant);
             if let Err(e) = $out.serialize_map() { return Err(e); }
             if let Err(e) = $out.serialize_str(&tag.0, tag.1) { return Err(e); }
             if let Err(e) = $crate::SerializerExt::serialize_element($out, value) { return Err(e); }
             return $out.end();
         }
     };
-    (@variant_write $v:ident, $out:ident, $name:ident, $variant:ident { $($field:ident: $ty:ty),* }) => {
+    (@variant_write $rule:tt $fields:tt $v:ident, $out:ident, $name:ident, $variant:ident { $($key:tt $field:ident: $ty:ty),* }) => {
         if let $name::$variant { $($field,)* } = $v {
-            let tag = $crate::record!(@bytes core::stringify!($variant));
-            if let Err(e) = $out.serialize_map() { return Err(e); }
-            if let Err(e) = $out.serialize_str(&tag.0, tag.1) { return Err(e); }
-            if let Err(e) = $out.serialize_struct() { return Err(e); }
+            let tag = $crate::record!(@variant_key $rule $variant);
+            if let Err(e) = $crate::SerializerExt::serialize_struct_variant($out, &tag.0, tag.1) { return Err(e); }
             $(
-                let key = $crate::record!(@bytes core::stringify!($field));
-                if let Err(e) = $out.serialize_str(&key.0, key.1) { return Err(e); }
-                if let Err(e) = $crate::SerializerExt::serialize_element($out, $field) { return Err(e); }
+                let key = $crate::record!(@field_key $fields $key $field);
+                $crate::record!(@emit_field $key $out, key, $field);
             )*
-            if let Err(e) = $out.end() { return Err(e); }
-            return $out.end();
+            return $crate::SerializerExt::end_variant($out);
         }
     };
-    (@variant_read $input:ident, $name:ident, $variant:ident) => {
+    (@variant_read $fields:tt $input:ident, $name:ident, $variant:ident) => {
         match $input.kind() {
             $crate::Kind::String => return Ok($name::$variant),
+            $crate::Kind::Object => {
+                let pair = match $input.get_entry(0) { Ok(v) => v, Err(e) => return Err(e) };
+                if let $crate::Kind::Null = pair.1.kind() { return Ok($name::$variant); }
+                return Err($crate::Error::TypeMismatch);
+            }
             _ => return Err($crate::Error::TypeMismatch),
         }
     };
-    (@variant_read $input:ident, $name:ident, $variant:ident ($ty:ty)) => {{
+    (@variant_read $fields:tt $input:ident, $name:ident, $variant:ident ([] $ty:ty)) => {{
         let pair = match $input.get_entry(0) { Ok(v) => v, Err(e) => return Err(e) };
-        return match <$ty as $crate::Deserialize>::deserialize(&pair.1) {
+        return match $crate::Deserializer::deserialize_value::<$ty>(&pair.1) {
             Ok(value) => Ok($name::$variant(value)), Err(e) => Err(e),
         };
     }};
-    (@variant_read $input:ident, $name:ident, $variant:ident { $($field:ident: $ty:ty),* }) => {{
+    (@variant_read $fields:tt $input:ident, $name:ident, $variant:ident { $($key:tt $field:ident: $ty:ty),* }) => {{
         let body = match $input.get_entry(0) { Ok(v) => v.1, Err(e) => return Err(e) };
-        match body.kind() { $crate::Kind::Object => {}, _ => return Err($crate::Error::TypeMismatch) }
-        return Ok($name::$variant { $($field: $crate::record!(@read body, $field: $ty;),)* });
+        match body.kind() {
+            $crate::Kind::Object => {},
+            $crate::Kind::Array => {
+                let mut index = 0usize;
+                let data = &body;
+                let value = $name::$variant { $($field: $crate::record!(@enum_pos $key data, index, $ty),)* };
+                if index != body.len() { return Err($crate::Error::Index); }
+                return Ok(value);
+            }
+            _ => return Err($crate::Error::TypeMismatch),
+        }
+        return Ok($name::$variant { $($field: $crate::record!(@field_value $fields $key body, $field: $ty),)* });
     }};
 
-    ($vis:vis struct $name:ident {
-        $($(#[ravel($($option:tt)*)])? $fv:vis $field:ident: $ty:ty),* $(,)?
-    }) => {
-        $vis struct $name { $($fv $field: $ty,)* }
-        $crate::record!(@serialize $name $(($field) [$($($option)*)?])*);
-        $crate::record!(@deserialize $name $(($field: $ty) [$($($option)*)?])*);
-    };
-
-    (@serialize $name:ident $(<$($param:ident),+>)? $(($field:ident) [$($option:tt)*])*) => {
-        impl $(<$($param: $crate::Serialize),+>)? $crate::Serialize for $name $(<$($param),+>)? {
+    (#[ravel(transparent)] $vis:vis struct $name:ident { $fv:vis $field:ident: $ty:ty $(,)? }) => {
+        #[derive(Drop)]
+        $vis struct $name { $fv $field: $ty }
+        impl $crate::Serialize for $name {
             fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
-                if let Err(e) = out.serialize_struct() { return Err(e); }
-                $($crate::record!(@write out, self, $field; $($option)*);)*
-                out.end()
+                <$ty as $crate::Serialize>::serialize(&self.$field, out)
+            }
+        }
+        impl $crate::Deserialize for $name {
+            fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
+                match <$ty as $crate::Deserialize>::deserialize(input) {
+                    Ok(v) => Ok($name { $field: v }), Err(e) => Err(e),
+                }
             }
         }
     };
 
-    (@deserialize $name:ident $(<$($param:ident),+>)? $(($field:ident: $ty:ty) [$($option:tt)*])*) => {
-        impl $(<$($param: $crate::Deserialize),+>)? $crate::Deserialize for $name $(<$($param),+>)? {
+    (#[ravel(rename_all = $rule:tt)] $vis:vis struct $name:ident { $($body:tt)* }) => {
+        $crate::record!(@named [$rule] [] $vis struct $name { $($body)* });
+    };
+    (#[ravel(rename_all = $rule:tt, deny_unknown_fields)] $vis:vis struct $name:ident { $($body:tt)* }) => {
+        $crate::record!(@named [$rule] [strict] $vis struct $name { $($body)* });
+    };
+    (#[ravel(deny_unknown_fields, rename_all = $rule:tt)] $vis:vis struct $name:ident { $($body:tt)* }) => {
+        $crate::record!(@named [$rule] [strict] $vis struct $name { $($body)* });
+    };
+    (@rule "lowercase") => { $crate::case::Rule::Identity };
+    (@rule "snake_case") => { $crate::case::Rule::Identity };
+    (@rule "UPPERCASE") => { $crate::case::Rule::Upper };
+    (@rule "SCREAMING_SNAKE_CASE") => { $crate::case::Rule::Upper };
+    (@rule "PascalCase") => { $crate::case::Rule::Pascal };
+    (@rule "camelCase") => { $crate::case::Rule::Camel };
+    (@rule "kebab-case") => { $crate::case::Rule::Kebab };
+    (@rule "SCREAMING-KEBAB-CASE") => { $crate::case::Rule::ScreamingKebab };
+    // Named variant fields share the same policy across tag styles.
+    // Keep both the key and value out of the serializer on a skip.
+    (@emit_field [$key:tt $old:tt [$($opts:tt)*]] $out:ident, $k:ident, $field:ident) => {
+        $crate::record!(@emit_if $out, $k, $field; $($opts)*);
+    };
+    (@emit_if $out:ident, $k:ident, $field:ident; with = $($opts:tt)+) => {
+        if let Err(e) = $out.serialize_str(&$k.0, $k.1) { return Err(e); }
+        $crate::record!(@put_element $out, $field, [with = $($opts)+]);
+    };
+    (@emit_if $out:ident, $k:ident, $field:ident; serialize_with = $($opts:tt)+) => {
+        if let Err(e) = $out.serialize_str(&$k.0, $k.1) { return Err(e); }
+        $crate::record!(@put_element $out, $field, [serialize_with = $($opts)+]);
+    };
+    (@emit_if $out:ident, $k:ident, $field:ident; deserialize_with = $($opts:tt)+) => {
+        $crate::record!(@emit_if $out, $k, $field;);
+    };
+    (@emit_if $out:ident, $k:ident, $field:ident; skip = $init:expr) => { () };
+    (@emit_if $out:ident, $k:ident, $field:ident; skip_serializing $(, default = $init:expr)?) => { () };
+    (@emit_if $out:ident, $k:ident, $field:ident; skip_serializing_if = $pred:ident $(, default = $init:expr)?) => {
+        if !$pred($field) { $crate::record!(@emit_if $out, $k, $field;); }
+    };
+    (@emit_if $out:ident, $k:ident, $field:ident; skip_deserializing = $init:expr) => {
+        $crate::record!(@emit_if $out, $k, $field;);
+    };
+    (@emit_if $out:ident, $k:ident, $field:ident; $(default = $init:expr)?) => {
+        if let Err(e) = $out.serialize_str(&$k.0, $k.1) { return Err(e); }
+        if let Err(e) = $crate::SerializerExt::serialize_element($out, $field) { return Err(e); }
+    };
+    (@enum_pos [$key:tt $old:tt [$($opts:tt)*]] $input:ident, $index:ident, $ty:ty) => {
+        $crate::record!(@position $input, $index, $ty; $($opts)*)
+    };
+    (@field_value $fields:tt $key:tt $input:ident, $field:ident: $ty:ty) => {
+        match $crate::record!(@field_result $fields $key $input, $field: $ty) {
+            Ok(value) => value, Err(e) => return Err(e),
+        }
+    };
+    // Untagged decoding needs a local error so it can try the next variant.
+    (@field_result $fields:tt [$key:tt $old:tt [$($opts:tt)*]] $input:ident, $field:ident: $ty:ty) => {{
+        let result: Result<$ty, $crate::Error> = $crate::record!(
+            @enum_read $fields $key $old $input, $field: $ty; $($opts)*
+        );
+        result
+    }};
+    (@enum_read $fields:tt $key:tt $old:tt $input:ident, $field:ident: $ty:ty; with = $m:ident $(:: $p:ident)* $(, default = $init:expr)?) => {
+        $crate::record!(@enum_read $fields $key $old $input, $field: $ty; deserialize_with = $m $(:: $p)* ::deserialize $(, default = $init)?)
+    };
+    (@enum_read $fields:tt $key:tt $old:tt $input:ident, $field:ident: $ty:ty; serialize_with = $f:ident $(:: $p:ident)* $(, $($more:tt)+)?) => {
+        $crate::record!(@enum_read $fields $key $old $input, $field: $ty; $($($more)+)?)
+    };
+    (@enum_read $fields:tt $key:tt [$($old:literal)*] $input:ident, $field:ident: $ty:ty; deserialize_with = $f:ident $(:: $p:ident)* $(, default = $init:expr)?) => {
+        match $crate::record!(@find $input, $crate::record!(@enum_field $fields $key $field), [$($old),*]) {
+            Ok(item) => $crate::Deserializer::deserialize_with::<$ty>(&item, $f $(:: $p)*),
+            Err($crate::Error::MissingKey) => $crate::record!(@tuple_missing $($init)?),
+            Err(e) => Err(e),
+        }
+    };
+    (@enum_read $fields:tt $key:tt $old:tt $input:ident, $field:ident: $ty:ty; skip = $init:expr) => { Ok($init) };
+    (@enum_read $fields:tt $key:tt $old:tt $input:ident, $field:ident: $ty:ty; skip_deserializing = $init:expr) => { Ok($init) };
+    (@enum_read $fields:tt $key:tt $old:tt $input:ident, $field:ident: $ty:ty; skip_serializing $(, $($tail:tt)*)?) => {
+        $crate::record!(@enum_read $fields $key $old $input, $field: $ty; $($($tail)*)?)
+    };
+    (@enum_read $fields:tt $key:tt $old:tt $input:ident, $field:ident: $ty:ty; skip_serializing_if = $pred:ident $(, $($tail:tt)*)?) => {
+        $crate::record!(@enum_read $fields $key $old $input, $field: $ty; $($($tail)*)?)
+    };
+    (@enum_read $fields:tt $key:tt [$($old:literal)*] $input:ident, $field:ident: $ty:ty; $(default = $init:expr)?) => {
+        match $crate::record!(@find $input, $crate::record!(@enum_field $fields $key $field), [$($old),*]) {
+            Ok(item) => $crate::Deserializer::deserialize_value::<$ty>(&item),
+            Err($crate::Error::MissingKey) => $crate::record!(@enum_absent $ty $(, $init)?),
+            Err(e) => Err(e),
+        }
+    };
+    (@enum_absent $ty:ty, $init:expr) => { Ok($init) };
+    (@enum_absent $ty:ty) => { <$ty as $crate::Deserialize>::missing_field() };
+    (@field_key $fields:tt [$key:tt $aliases:tt $opts:tt] $field:ident) => {
+        $crate::record!(@bytes $crate::record!(@enum_field $fields $key $field))
+    };
+    (@check_aliases $tag:ident, [$key:tt [$($old:literal)*] $opts:tt]) => {{
+        $(
+            let alias = $crate::record!(@bytes $old);
+            $crate::record!(@distinct $tag, alias);
+        )*
+    }};
+    // An explicit field name wins over variant and container rules.
+    (@enum_field $fields:tt [$key:literal] $field:ident) => { $key };
+    (@enum_field [$outer:tt $local:tt] [] $field:ident) => { $crate::record!(@key $local $field) };
+    (@enum_field [$outer:tt] [] $field:ident) => { $crate::record!(@key $outer $field) };
+    (@key [] $field:ident) => { core::stringify!($field) };
+    (@key $rule:tt $field:ident) => {{
+        let raw = $crate::record!(@bytes core::stringify!($field));
+        match $crate::case::field($crate::record!(@rule $rule), raw.0, raw.1) {
+            Ok(v) => v, Err(e) => return Err(e),
+        }
+    }};
+
+    // Normalize implicit keys before writing, lookup and strict validation.
+    // Directional options stay ahead of the key. Aliases remain literal.
+    (@apply $rule:tt [$($action:tt)*] $field:ident; with = $module:ident $(:: $part:ident)* $(, $($tail:tt)*)?) => {
+        $crate::record!(@apply $rule [$($action)*] $field;
+            serialize_with = $module $(:: $part)* ::serialize,
+            deserialize_with = $module $(:: $part)* ::deserialize $(, $($tail)*)?)
+    };
+    (@position $input:ident, $index:ident, $ty:ty; with = $module:ident $(:: $part:ident)* $(, $($tail:tt)*)?) => {
+        $crate::record!(@position $input, $index, $ty; deserialize_with = $module $(:: $part)* ::deserialize $(, $($tail)*)?)
+    };
+    (@apply [] [$($action:tt)*] $field:ident; $($opt:tt)*) => {
+        $crate::record!($($action)* $($opt)*)
+    };
+    (@apply $rule:tt [$($action:tt)*] $field:ident; serialize_with = $hook:ident $(:: $segment:ident)* $(, $($tail:tt)*)?) => {
+        $crate::record!(@apply $rule [$($action)* serialize_with = $hook $(:: $segment)*,] $field; $($($tail)*)?)
+    };
+    (@apply $rule:tt [$($action:tt)*] $field:ident; deserialize_with = $hook:ident $(:: $segment:ident)* $(, $($tail:tt)*)?) => {
+        $crate::record!(@apply $rule [$($action)* deserialize_with = $hook $(:: $segment)*,] $field; $($($tail)*)?)
+    };
+    (@apply $rule:tt [$($action:tt)*] $field:ident; skip_serializing_if = $pred:ident $(, $($tail:tt)*)?) => {
+        $crate::record!(@apply $rule [$($action)* skip_serializing_if = $pred,] $field; $($($tail)*)?)
+    };
+    (@apply $rule:tt [$($action:tt)*] $field:ident; skip_serializing $(, $($tail:tt)*)?) => {
+        $crate::record!(@apply $rule [$($action)* skip_serializing,] $field; $($($tail)*)?)
+    };
+    (@apply $rule:tt [$($action:tt)*] $field:ident; skip_deserializing = $init:expr $(, $($tail:tt)*)?) => {
+        $crate::record!(@apply $rule [$($action)* skip_deserializing = $init,] $field; $($($tail)*)?)
+    };
+    (@apply [$rule:tt] [$($action:tt)*] $field:ident; ) => {
+        $crate::record!($($action)* rename = ($crate::record!(@key $rule $field)))
+    };
+    (@apply [$rule:tt] [$($action:tt)*] $field:ident; alias = $($tail:tt)*) => {
+        $crate::record!($($action)* rename = ($crate::record!(@key $rule $field)), alias = $($tail)*)
+    };
+    (@apply [$rule:tt] [$($action:tt)*] $field:ident; default = $init:expr) => {
+        $crate::record!($($action)* rename = ($crate::record!(@key $rule $field)), default = $init)
+    };
+    (@apply $rule:tt [$($action:tt)*] $field:ident; $($opt:tt)*) => {
+        $crate::record!($($action)* $($opt)*)
+    };
+    (#[ravel(deny_unknown_fields)] $vis:vis struct $name:ident { $($body:tt)* }) => {
+        $crate::record!(@named [] [strict] $vis struct $name { $($body)* });
+    };
+    ($vis:vis struct $name:ident { $($body:tt)* }) => {
+        $crate::record!(@named [] [] $vis struct $name { $($body)* });
+    };
+    (@named $rule:tt [$($mode:ident)?] $vis:vis struct $name:ident {
+        $($(#[ravel($($option:tt)*)])? $fv:vis $field:ident: $ty:ty),* $(,)?
+    }) => {
+        #[derive(Drop)]
+        $vis struct $name { $($fv $field: $ty,)* }
+        $crate::record!(@serialize $rule $name $(($field) [$($($option)*)?])*);
+        $crate::record!(@deserialize $rule [$($mode)?] $name $(($field: $ty) [$($($option)*)?])*);
+    };
+
+    (@serialize $rule:tt $name:ident $(<$($param:ident),+>)? $(($field:ident) [$($option:tt)*])*) => {
+        impl $(<$($param: $crate::Serialize),+>)? $crate::Serialize for $name $(<$($param),+>)? {
+            fn serialize<__RavelSerializer: $crate::Serializer>(&self, out: &mut __RavelSerializer) -> Result<(), $crate::Error> {
+                if let Err(e) = out.serialize_struct() { return Err(e); }
+                if let Err(e) = self.serialize_fields(out) { return Err(e); }
+                out.end()
+            }
+            fn serialize_fields<__RavelSerializer: $crate::Serializer>(&self, out: &mut __RavelSerializer) -> Result<(), $crate::Error> {
+                $($crate::record!(@apply $rule [@write out, self, $field;] $field; $($option)*);)*
+                Ok(())
+            }
+        }
+    };
+
+    (@check_fields strict, $input:ident, $d:ident) => {{
+        if let Err(e) = $crate::de::check_fields::<Self, $d>($input) { return Err(e); }
+    }};
+    (@deserialize $rule:tt [$($mode:ident)?] $name:ident $(<$($param:ident),+>)? $(($field:ident: $ty:ty) [$($option:tt)*])*) => {
+        impl $(<$($param: $crate::Deserialize + Drop),+>)? $crate::Deserialize for $name $(<$($param),+>)? {
             fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
+                match input.kind() {
+                    $crate::Kind::Object => {},
+                    $crate::Kind::Array => {
+                        $($crate::record!(@require_map $($option)*);)*
+                        let mut index = 0usize;
+                        let record = $name {
+                            $($field: $crate::record!(@position input, index, $ty; $($option)*),)*
+                        };
+                        if index != input.len() { return Err($crate::Error::Index); }
+                        return Ok(record);
+                    }
+                    _ => return Err($crate::Error::TypeMismatch),
+                }
+                $($crate::record!(@check_fields $mode, input, D);)?
+                <Self as $crate::Deserialize>::deserialize_flat::<D, Self>(input)
+            }
+
+            fn claims_field(candidate: &$crate::Text) -> Result<bool, $crate::Error> {
+                $($crate::record!(@apply $rule [@claim candidate, $field: $ty;] $field; $($option)*);)*
+                Ok(false)
+            }
+
+            fn deserialize_flat<D: $crate::Deserializer, Owner: $crate::Deserialize>(input: &D) -> Result<Self, $crate::Error> {
                 match input.kind() { $crate::Kind::Object => {}, _ => return Err($crate::Error::TypeMismatch) }
                 Ok($name {
-                    $($field: $crate::record!(@read input, $field: $ty; $($option)*),)*
+                    $($field: $crate::record!(@apply $rule [@flat input, D, Owner, $field: $ty;] $field; $($option)*),)*
                 })
             }
         }
     };
 
+    (@flat $input:ident, $d:ident, $owner:ident, $field:ident: $ty:ty; skip_serializing_if = $predicate:ident $(, $($rest:tt)*)?) => {
+        $crate::record!(@flat $input, $d, $owner, $field: $ty; $($($rest)*)?)
+    };
+    (@position $input:ident, $index:ident, $ty:ty; skip_serializing_if = $predicate:ident $(, $($rest:tt)*)?) => {
+        $crate::record!(@position $input, $index, $ty; $($($rest)*)?)
+    };
+    (@claim $key:ident, $field:ident: $ty:ty; skip_serializing_if = $predicate:ident $(, $($rest:tt)*)?) => {
+        $crate::record!(@claim $key, $field: $ty; $($($rest)*)?)
+    };
+    (@flat $input:ident, $d:ident, $owner:ident, $field:ident: $ty:ty; skip_serializing $(, $($rest:tt)*)?) => {
+        $crate::record!(@flat $input, $d, $owner, $field: $ty; $($($rest)*)?)
+    };
+    (@position $input:ident, $index:ident, $ty:ty; skip_serializing $(, $($rest:tt)*)?) => {
+        $crate::record!(@position $input, $index, $ty; $($($rest)*)?)
+    };
+    (@claim $key:ident, $field:ident: $ty:ty; skip_serializing $(, $($rest:tt)*)?) => {
+        $crate::record!(@claim $key, $field: $ty; $($($rest)*)?)
+    };
+    // A hook replaces only its own direction. Strict validation still
+    // uses the regular field names. Defaults bypass the decoder.
+    (@wire_name $field:ident) => { core::stringify!($field) };
+    (@wire_name $field:ident $name:tt) => { $name };
+    (@claim $key:ident, $field:ident: $ty:ty; serialize_with = $hook:ident $(:: $segment:ident)* $(, $($rest:tt)*)?) => {
+        $crate::record!(@claim $key, $field: $ty; $($($rest)*)?)
+    };
+    (@claim $key:ident, $field:ident: $ty:ty; deserialize_with = $hook:ident $(:: $segment:ident)* $(, $($rest:tt)*)?) => {
+        $crate::record!(@claim $key, $field: $ty; $($($rest)*)?)
+    };
+    (@write $out:ident, $owner:ident, $field:ident; deserialize_with = $hook:ident $(:: $segment:ident)* $(, $($rest:tt)*)?) => {
+        $crate::record!(@write $out, $owner, $field; $($($rest)*)?)
+    };
+    (@write $out:ident, $owner:ident, $field:ident; serialize_with = $hook:ident $(:: $segment:ident)*
+        $(, deserialize_with = $decode:ident $(:: $part:ident)*)? $(, rename = $name:tt)? $(, alias = $alias:literal)* $(, default = $init:expr)?) => {{
+        let key = $crate::record!(@bytes $crate::record!(@wire_name $field $($name)?));
+        if let Err(e) = $out.serialize_str(&key.0, key.1) { return Err(e); }
+        if let Err(e) = $hook $(:: $segment)*(&$owner.$field, $out) { return Err(e); }
+    }};
+    (@flat $input:ident, $d:ident, $owner:ident, $field:ident: $ty:ty; serialize_with = $hook:ident $(:: $segment:ident)* $(, $($rest:tt)*)?) => {
+        $crate::record!(@flat $input, $d, $owner, $field: $ty; $($($rest)*)?)
+    };
+    (@flat $input:ident, $d:ident, $owner:ident, $field:ident: $ty:ty; deserialize_with = $hook:ident $(:: $segment:ident)*
+        $(, rename = $name:tt)? $(, alias = $alias:literal)* $(, default = $init:expr)?) => {{
+        let found = $crate::record!(@find $input, $crate::record!(@wire_name $field $($name)?), [$($alias),*]);
+        match found {
+            Ok(item) => match $crate::Deserializer::deserialize_with::<$ty>(&item, $hook $(:: $segment)*) { Ok(v) => v, Err(e) => return Err(e) },
+            Err($crate::Error::MissingKey) => $crate::record!(@hook_missing $($init)?),
+            Err(e) => return Err(e),
+        }
+    }};
+    (@hook_missing) => { return Err($crate::Error::MissingKey) };
+    (@hook_missing $init:expr) => { $init };
+    (@position $input:ident, $index:ident, $ty:ty; serialize_with = $hook:ident $(:: $segment:ident)* $(, $($rest:tt)*)?) => {
+        $crate::record!(@position $input, $index, $ty; $($($rest)*)?)
+    };
+    (@position $input:ident, $index:ident, $ty:ty; deserialize_with = $hook:ident $(:: $segment:ident)*
+        $(, rename = $name:tt)? $(, alias = $alias:literal)* $(, default = $init:expr)?) => {{
+        if $index < $input.len() {
+            let item = match $input.get_index($index) { Ok(v) => v, Err(e) => return Err(e) };
+            $index += 1;
+            match $crate::Deserializer::deserialize_with::<$ty>(&item, $hook $(:: $segment)*) { Ok(v) => v, Err(e) => return Err(e) }
+        } else {
+            $crate::record!(@absent $($init)?)
+        }
+    }};
+
+    // Directional skip options precede the ordinary name and default rules.
+    (@write $out:ident, $owner:ident, $field:ident; skip_serializing $(, $($rest:tt)*)?) => { () };
+    (@write $out:ident, $owner:ident, $field:ident; skip_serializing_if = $predicate:ident $(, $($rest:tt)*)?) => {{
+        if !$predicate(&$owner.$field) {
+            $crate::record!(@write $out, $owner, $field; $($($rest)*)?);
+        }
+    }};
+    (@write $out:ident, $owner:ident, $field:ident; skip_deserializing = $init:expr $(, $($rest:tt)*)?) => {
+        $crate::record!(@write $out, $owner, $field; $($($rest)*)?)
+    };
+    (@flat $input:ident, $d:ident, $owner:ident, $field:ident: $ty:ty; skip_deserializing = $init:expr $(, $($rest:tt)*)?) => { $init };
+    (@claim $key:ident, $field:ident: $ty:ty; skip_deserializing = $init:expr $(, $($rest:tt)*)?) => { () };
+    (@position $input:ident, $index:ident, $ty:ty; skip_deserializing = $init:expr $(, $($rest:tt)*)?) => { $init };
+    (@flat $input:ident, $d:ident, $owner:ident, $field:ident: $ty:ty; flatten) => {{
+        match <$ty as $crate::Deserialize>::deserialize_flat::<$d, $owner>($input) {
+            Ok(v) => v, Err(e) => return Err(e),
+        }
+    }};
+    (@flat $input:ident, $d:ident, $owner:ident, $field:ident: $ty:ty; $($option:tt)*) => {
+        $crate::record!(@read $input, $field: $ty; $($option)*)
+    };
+
+    (@claim $key:ident, $field:ident: $ty:ty; skip = $init:expr) => { () };
+    (@claim $key:ident, $field:ident: $ty:ty; flatten) => {{
+        match <$ty as $crate::Deserialize>::claims_field($key) {
+            Ok(true) => return Ok(true), Ok(false) => {}, Err(e) => return Err(e),
+        }
+    }};
+    (@claim $key:ident, $field:ident: $ty:ty; rename = $name:tt $(, alias = $alias:literal)* $(, default = $init:expr)?) => {{
+        $crate::record!(@check_name $key, $name);
+        $($crate::record!(@check_name $key, $alias);)*
+    }};
+    (@claim $key:ident, $field:ident: $ty:ty; alias = $first:literal $(, alias = $alias:literal)* $(, default = $init:expr)?) => {{
+        $crate::record!(@check_name $key, core::stringify!($field));
+        $crate::record!(@check_name $key, $first);
+        $($crate::record!(@check_name $key, $alias);)*
+    }};
+    (@claim $key:ident, $field:ident: $ty:ty; $(default = $init:expr)?) => {
+        $crate::record!(@check_name $key, core::stringify!($field))
+    };
+    (@check_name $candidate:ident, $name:expr) => {{
+        let name = $crate::record!(@bytes $name);
+        match $crate::Text::from_bytes(&name.0, name.1) {
+            Ok(t) => if $candidate.same(&t) { return Ok(true); },
+            Err(e) => return Err(e),
+        }
+    }};
+
+    (@require_map flatten) => { return Err($crate::Error::TypeMismatch) };
+    (@require_map $($option:tt)*) => { () };
+    (@position $input:ident, $index:ident, $ty:ty; flatten) => { return Err($crate::Error::TypeMismatch) };
+    (@write $out:ident, $owner:ident, $field:ident; flatten) => {{
+        if let Err(e) = $crate::Serialize::serialize_fields(&$owner.$field, $out) { return Err(e); }
+    }};
+
+    // A missing sequence element requires an explicit default, even for Option.
+    (@position $input:ident, $index:ident, $ty:ty; skip = $init:expr) => { $init };
+    (@position $input:ident, $index:ident, $ty:ty; rename = $key:tt $(, $($rest:tt)*)?) => {
+        $crate::record!(@position $input, $index, $ty; $($($rest)*)?)
+    };
+    (@position $input:ident, $index:ident, $ty:ty; alias = $key:literal $(, $($rest:tt)*)?) => {
+        $crate::record!(@position $input, $index, $ty; $($($rest)*)?)
+    };
+    (@position $input:ident, $index:ident, $ty:ty; $(default = $init:expr)?) => {{
+        if $index < $input.len() {
+            let item = match $crate::DeserializerExt::element::<$ty>($input, $index) { Ok(v) => v, Err(e) => return Err(e) };
+            $index += 1;
+            item
+        } else {
+            $crate::record!(@absent $($init)?)
+        }
+    }};
+    (@absent) => { return Err($crate::Error::Index) };
+    (@absent $init:expr) => { $init };
+
     // A skipped field is initialized locally and needs neither trait.
     (@write $out:ident, $owner:ident, $field:ident; skip = $init:expr) => { () };
-    (@write $out:ident, $owner:ident, $field:ident; rename = $key:literal $(, default = $init:expr)?) => {
+    (@write $out:ident, $owner:ident, $field:ident; rename = $key:tt $(, alias = $alias:literal)* $(, default = $init:expr)?) => {
         $crate::record!(@emit $out, $owner, $field, $key)
+    };
+    (@write $out:ident, $owner:ident, $field:ident; alias = $first:literal $(, alias = $alias:literal)* $(, default = $init:expr)?) => {
+        $crate::record!(@emit $out, $owner, $field, core::stringify!($field))
     };
     (@write $out:ident, $owner:ident, $field:ident; $(default = $init:expr)?) => {
         $crate::record!(@emit $out, $owner, $field, core::stringify!($field))
@@ -218,31 +1186,198 @@ macro_rules! record {
     }};
 
     (@read $input:ident, $field:ident: $ty:ty; skip = $init:expr) => { $init };
-    (@read $input:ident, $field:ident: $ty:ty; rename = $key:literal $(, default = $init:expr)?) => {
-        $crate::record!(@lookup $input, $ty, $key $(, $init)?)
+    (@read $input:ident, $field:ident: $ty:ty; rename = $key:tt $(, alias = $alias:literal)* $(, default = $init:expr)?) => {
+        $crate::record!(@lookup $input, $ty, $key, [$($alias),*] $(, $init)?)
+    };
+    (@read $input:ident, $field:ident: $ty:ty; alias = $first:literal $(, alias = $alias:literal)* $(, default = $init:expr)?) => {
+        $crate::record!(@lookup $input, $ty, core::stringify!($field), [$first $(, $alias)*] $(, $init)?)
     };
     (@read $input:ident, $field:ident: $ty:ty; $(default = $init:expr)?) => {
-        $crate::record!(@lookup $input, $ty, core::stringify!($field) $(, $init)?)
+        $crate::record!(@lookup $input, $ty, core::stringify!($field), [] $(, $init)?)
     };
-    (@lookup $input:ident, $ty:ty, $name:expr $(, $init:expr)?) => {{
+    // Keep duplicate aliases local to an untagged variant so later
+    // variants can still match the same object.
+    (@find $input:ident, $name:expr, [$($alias:literal),*]) => {{
         let key = $crate::record!(@bytes $name);
-        match $input.get(&key.0, key.1) {
-            Ok(item) => match <$ty as $crate::Deserialize>::deserialize(&item) {
+        let mut found = $input.get(&key.0, key.1);
+        $(
+            let alias = $crate::record!(@bytes $alias);
+            if !$crate::record!(@same_key key, alias) {
+                found = match $input.get(&alias.0, alias.1) {
+                    Ok(v) => match found {
+                        Err($crate::Error::MissingKey) => Ok(v),
+                        Ok(_) => Err($crate::Error::DuplicateKey),
+                        Err(e) => Err(e),
+                    },
+                    Err($crate::Error::MissingKey) => found,
+                    Err(e) => Err(e),
+                };
+            }
+        )*
+        found
+    }};
+    (@lookup $input:ident, $ty:ty, $name:expr, [$($alias:literal),*] $(, $init:expr)?) => {{
+        let found = $crate::record!(@find $input, $name, [$($alias),*]);
+        match found {
+            Ok(item) => match $crate::Deserializer::deserialize_value::<$ty>(&item) {
                 Ok(value) => value,
                 Err(e) => return Err(e),
             }
-            $(Err($crate::Error::MissingKey) => $init,)?
+            Err($crate::Error::MissingKey) => $crate::record!(@missing $ty $(, $init)?),
             Err(e) => return Err(e),
         }
     }};
 
-    (@matches $tag:ident, $variant:ident) => {{
-        let key = $crate::record!(@bytes core::stringify!($variant));
+    (@missing $ty:ty, $init:expr) => { $init };
+    (@missing $ty:ty) => {{
+        match <$ty as $crate::Deserialize>::missing_field() {
+            Ok(v) => v,
+            Err(e) => return Err(e),
+        }
+    }};
+
+    (@variant_rule "lowercase") => { $crate::case::VariantRule::Lower };
+    (@variant_rule "UPPERCASE") => { $crate::case::VariantRule::Upper };
+    (@variant_rule "PascalCase") => { $crate::case::VariantRule::Pascal };
+    (@variant_rule "camelCase") => { $crate::case::VariantRule::Camel };
+    (@variant_rule "snake_case") => { $crate::case::VariantRule::Snake };
+    (@variant_rule "SCREAMING_SNAKE_CASE") => { $crate::case::VariantRule::ScreamingSnake };
+    (@variant_rule "kebab-case") => { $crate::case::VariantRule::Kebab };
+    (@variant_rule "SCREAMING-KEBAB-CASE") => { $crate::case::VariantRule::ScreamingKebab };
+    // Select the wire name before applying the container case rule.
+    // A one-sided override leaves the other direction unchanged.
+    (@variant_key [$rule:tt [($($dirs:tt)+)] $alias:tt] $variant:ident) => {
+        $crate::record!(@direction write $rule $variant, $($dirs)+)
+    };
+    (@direction write $rule:tt $variant:ident, serialize = $out:literal $(, deserialize = $in:literal)?) => {
+        $crate::record!(@bytes $out)
+    };
+    (@direction write $rule:tt $variant:ident, deserialize = $in:literal, serialize = $out:literal) => {
+        $crate::record!(@bytes $out)
+    };
+    (@direction write $rule:tt $variant:ident, deserialize = $in:literal) => {
+        $crate::record!(@variant_key $rule $variant)
+    };
+    (@direction read $rule:tt $variant:ident, deserialize = $in:literal $(, serialize = $out:literal)?) => {
+        $crate::record!(@bytes $in)
+    };
+    (@direction read $rule:tt $variant:ident, serialize = $out:literal, deserialize = $in:literal) => {
+        $crate::record!(@bytes $in)
+    };
+    (@direction read $rule:tt $variant:ident, serialize = $out:literal) => {
+        $crate::record!(@variant_key $rule $variant)
+    };
+    (@input_key [$rule:tt [($($dirs:tt)+)] []] $variant:ident) => {
+        $crate::record!(@direction read $rule $variant, $($dirs)+)
+    };
+    (@input_key $rule:tt $variant:ident) => { $crate::record!(@variant_key $rule $variant) };
+    (@variant_key [$rule:tt [$wire:literal] $alias:tt] $variant:ident) => { $crate::record!(@bytes $wire) };
+    (@variant_key [$rule:tt [] $alias:tt] $variant:ident) => { $crate::record!(@variant_key $rule $variant) };
+    (@variant_key [] $variant:ident) => { $crate::record!(@bytes core::stringify!($variant)) };
+    (@variant_key $rule:tt $variant:ident) => {{
+        let raw = $crate::record!(@bytes core::stringify!($variant));
+        match $crate::case::variant($crate::record!(@variant_rule $rule), &raw.0, raw.1) {
+            Ok(key) => key, Err(e) => return Err(e),
+        }
+    }};
+
+    (@matches [$rule:tt $wire:tt [$($alias:literal)+]] $tag:ident, $variant:ident) => {{
+        $crate::record!(@matches [$rule $wire []] $tag, $variant)
+            $(|| $crate::record!(@matches [[] [$alias] []] $tag, $variant))+
+    }};
+    (@matches $rule:tt $tag:ident, $variant:ident) => {{
+        let key = $crate::record!(@input_key $rule $variant);
         match $crate::Text::from_bytes(&key.0, key.1) {
             Ok(expected) => $tag.same(&expected),
             Err(e) => return Err(e),
         }
     }};
+
+    // Use the same key normalization, duplicate detection and serializer
+    // as owned records. Delay path conversion until the lookup is done.
+    (@borrow $input:ident, $index:ident, $field:ident: $ty:ty; skip = $init:expr) => { $init };
+    (@borrow $input:ident, $index:ident, $field:ident: $ty:ty; skip_deserializing = $init:expr $(, $($rest:tt)*)?) => { $init };
+    (@borrow $input:ident, $index:ident, $field:ident: $ty:ty; skip_serializing $(, $($rest:tt)*)?) => {
+        $crate::record!(@borrow $input, $index, $field: $ty; $($($rest)*)?)
+    };
+    (@borrow $input:ident, $index:ident, $field:ident: $ty:ty; skip_serializing_if = $pred:ident $(, $($rest:tt)*)?) => {
+        $crate::record!(@borrow $input, $index, $field: $ty; $($($rest)*)?)
+    };
+    (@borrow $input:ident, $index:ident, $field:ident: $ty:ty; rename = $name:tt $(, alias = $alias:literal)* $(, default = $init:expr)?) => {
+        $crate::record!(@borrow_lookup $input, $index, $ty, $name, [$($alias),*] $(, $init)?)
+    };
+    (@borrow $input:ident, $index:ident, $field:ident: $ty:ty; alias = $first:literal $(, alias = $alias:literal)* $(, default = $init:expr)?) => {
+        $crate::record!(@borrow_lookup $input, $index, $ty, core::stringify!($field), [$first $(, $alias)*] $(, $init)?)
+    };
+    (@borrow $input:ident, $index:ident, $field:ident: $ty:ty; $(default = $init:expr)?) => {
+        $crate::record!(@borrow_lookup $input, $index, $ty, core::stringify!($field), [] $(, $init)?)
+    };
+    (@borrow_lookup $input:ident, $index:ident, $ty:ty, $name:expr, $aliases:tt $(, $init:expr)?) => {{
+        fn lookup<'a, const E: usize, const B: usize>(object: &$crate::ValueRef<'a, E, B>)
+            -> Result<$crate::ValueRef<'a, E, B>, $crate::Error> {
+            $crate::record!(@find object, $name, $aliases)
+        }
+        let found = if $input.is_array() {
+            if $index < $input.len() {
+                $index += 1;
+                $input.get_index($index - 1)
+            } else { Err($crate::Error::Index) }
+        } else { lookup($input) };
+        match found {
+            Ok(item) => match item.deserialize_borrowed::<$ty>() {
+                Ok(v) => v, Err(e) => return Err(e),
+            },
+            Err($crate::Error::MissingKey) => $crate::record!(@borrow_missing $input, $ty $(, $init)?),
+            Err($crate::Error::Index) => $crate::record!(@borrow_short $input $(, $init)?),
+            Err(e) => return Err($input.path_error(e)),
+        }
+    }};
+    (@borrow_missing $input:ident, $ty:ty, $init:expr) => { $init };
+    (@borrow_missing $input:ident, $ty:ty) => {{
+        match <$ty as $crate::BorrowDeserialize<'de, Nodes, Bytes>>::missing($input) {
+            Ok(v) => v, Err(e) => return Err(e),
+        }
+    }};
+    (@borrow_short $input:ident, $init:expr) => { $init };
+    (@borrow_short $input:ident) => { return Err($input.path_error($crate::Error::Index)) };
+    (@borrow_check [] $input:ident $rule:tt $($fields:tt)*) => { () };
+    (@borrow_check [strict] $input:ident $rule:tt $(($field:ident: $ty:ty) [$($option:tt)*])*) => {{
+        fn claims(candidate: &$crate::Text) -> Result<bool, $crate::Error> {
+            $($crate::record!(@apply $rule [@claim candidate, $field: $ty;] $field; $($option)*);)*
+            Ok(false)
+        }
+        if $input.is_object() {
+            let mut i = 0usize;
+            while i < $input.len() {
+                let (key, _) = match $crate::Deserializer::get_entry($input, i) {
+                    Ok(v) => v, Err(e) => return Err($input.path_error(e)),
+                };
+                let name = match key.as_str() { Ok(v) => v, Err(e) => return Err(key.path_error(e)) };
+                match claims(&name) {
+                    Ok(true) => {},
+                    Ok(false) => return Err(key.path_error($crate::Error::UnknownField(name))),
+                    Err(e) => return Err(key.path_error(e)),
+                }
+                i += 1;
+            }
+        }
+    }};
+    (@borrow_derive $rule:tt $mode:tt $name:ident $(<$($param:ident),+>)? $(($field:ident: $ty:ty) [$($option:tt)*])*) => {
+        impl<'de, const Nodes: usize, const Bytes: usize
+            $(, $($param: $crate::BorrowDeserialize<'de, Nodes, Bytes> + Drop),+)?>
+            $crate::BorrowDeserialize<'de, Nodes, Bytes> for $name $(<$($param),+>)? {
+            fn borrow_deserialize(input: &$crate::ValueRef<'de, Nodes, Bytes>) -> Result<Self, $crate::PathError> {
+                if !input.is_array() && !input.is_object() { return Err(input.path_error($crate::Error::TypeMismatch)); }
+                $crate::record!(@borrow_check $mode input $rule $(($field: $ty) [$($option)*])*);
+                let mut index = 0usize;
+                let record = $name {
+                    $($field: $crate::record!(@apply $rule [@borrow input, index, $field: $ty;] $field; $($option)*),)*
+                };
+                if input.is_array() && index != input.len() { return Err(input.path_error($crate::Error::Index)); }
+                Ok(record)
+            }
+        }
+    };
 
     // Resolve names inside the expansion. Using only manual trait impls
     // does not pull string or slice operations into a reduced core.
@@ -258,4 +1393,40 @@ macro_rules! record {
         }
         (bytes, len)
     }};
+}
+
+/// Use type parameters for fields which borrow the document.
+#[macro_export]
+macro_rules! BorrowDeserialize {
+    derive() ($vis:vis struct $name:ident $(<$($param:ident),+>)? { $($fv:vis $field:ident: $ty:ty),* $(,)? }) => {
+        $crate::record!(@borrow_derive [] [] $name $(<$($param),+>)? $(($field: $ty) [])*);
+    };
+}
+
+/// Named records with document-backed fields and the record! field options.
+#[macro_export]
+macro_rules! borrowed_record {
+    (#[ravel(rename_all = $rule:tt)] $($item:tt)+) => {
+        $crate::borrowed_record!(@named [$rule] [] $($item)+);
+    };
+    (#[ravel(deny_unknown_fields)] $($item:tt)+) => {
+        $crate::borrowed_record!(@named [] [strict] $($item)+);
+    };
+    (#[ravel(rename_all = $rule:tt, deny_unknown_fields)] $($item:tt)+) => {
+        $crate::borrowed_record!(@named [$rule] [strict] $($item)+);
+    };
+    (#[ravel(deny_unknown_fields, rename_all = $rule:tt)] $($item:tt)+) => {
+        $crate::borrowed_record!(@named [$rule] [strict] $($item)+);
+    };
+    ($vis:vis struct $($item:tt)+) => {
+        $crate::borrowed_record!(@named [] [] $vis struct $($item)+);
+    };
+    (@named $rule:tt $mode:tt $vis:vis struct $name:ident $(<$($param:ident),+>)? {
+        $($(#[ravel($($option:tt)*)])? $fv:vis $field:ident: $ty:ty),* $(,)?
+    }) => {
+        #[derive(Drop)]
+        $vis struct $name $(<$($param),+>)? { $($fv $field: $ty,)* }
+        $crate::record!(@serialize $rule $name $(<$($param),+>)? $(($field) [$($($option)*)?])*);
+        $crate::record!(@borrow_derive $rule $mode $name $(<$($param),+>)? $(($field: $ty) [$($($option)*)?])*);
+    };
 }

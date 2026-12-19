@@ -1,7 +1,7 @@
-// Minimal language items for standalone, in-memory Stage 0 tests.
+// Minimal language items for standalone, in-memory tests.
 #[lang = "prelude"]
 pub mod prelude {
-    pub use crate::{Drop, Result};
+    pub use crate::{Clone, Drop, Result};
     pub use crate::Result::{Ok, Err};
 }
 
@@ -18,25 +18,20 @@ pub trait Copy {}
 #[lang = "unpin"]
 pub trait Unpin {}
 
-impl Drop for u8 { fn drop(&mut self) {} }
-impl Drop for u16 { fn drop(&mut self) {} }
-impl Drop for u32 { fn drop(&mut self) {} }
-impl Drop for u64 { fn drop(&mut self) {} }
-impl Drop for usize { fn drop(&mut self) {} }
-impl Drop for isize { fn drop(&mut self) {} }
-impl Drop for bool { fn drop(&mut self) {} }
-impl<'a, T> Drop for &'a T { fn drop(&mut self) {} }
-impl<'a, T> Drop for &'a mut T { fn drop(&mut self) {} }
 
 // Only needed by derived code that reads field and variant names.
 #[macro_export]
 macro_rules! stringify {
     ($field:ident) => { builtin # stringify };
 }
+#[lang = "non_null"]
+pub struct NonNull<T>;
+impl<T> Copy for NonNull<T> {}
+
 #[lang = "ref_slice"]
 #[derive(Copy)]
 pub struct RefSlice<'a, T> {
-    data: *const T,
+    data: NonNull<T>,
     len: usize,
 }
 #[lang = "ref_str"]
@@ -49,14 +44,6 @@ impl<'a> RefStr<'a> {
     pub fn as_bytes(self) -> &'a [u8] { self.bytes }
 }
 
-impl Drop for u128 { fn drop(&mut self) {} }
-impl Drop for i8 { fn drop(&mut self) {} }
-impl Drop for i16 { fn drop(&mut self) {} }
-impl Drop for i32 { fn drop(&mut self) {} }
-impl Drop for i64 { fn drop(&mut self) {} }
-impl Drop for i128 { fn drop(&mut self) {} }
-impl Drop for f32 { fn drop(&mut self) {} }
-impl Drop for f64 { fn drop(&mut self) {} }
 
 // Same-size, bit-preserving conversions, including signed zero and the
 // payload of a NaN. Each typed wrapper accepts every input bit pattern.
@@ -71,4 +58,135 @@ impl f32 {
 impl f64 {
     pub fn to_bits(self) -> u64 { unsafe { bit_cast(self) } }
     pub fn from_bits(bits: u64) -> f64 { unsafe { bit_cast(bits) } }
+}
+
+#[lang = "option"]
+#[derive(Copy, Drop)]
+pub enum Option<T> { None, Some(T) }
+
+impl char {
+    pub fn from_u32(code: u32) -> Option<char>
+        ensures { (c : ℕ) → result ≡ Some c ↔ (c ≡ code × specs.utf8.IsScalar code) }
+    {
+        if code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) {
+            return Option::None;
+        }
+        // char has u32 layout and the range check excludes all non-scalars.
+        Option::Some(unsafe { bit_cast(code) })
+    }
+}
+
+// Interior mutability for a scoped deserializer's diagnostic cursor.
+#[lang = "unsafe_cell"]
+#[derive(Drop)]
+pub struct UnsafeCell<T>(T);
+impl<T> UnsafeCell<T> {
+    pub const fn new(value: T) -> Self { UnsafeCell(value) }
+    pub fn get(&self) -> *mut T { (&raw const self.0) as *mut T }
+}
+
+// Compatibility with modules that also build against the standard core.
+pub mod marker { pub use crate::Copy; }
+pub mod option { pub use crate::Option; }
+pub mod cell { pub use crate::UnsafeCell; }
+
+// The compiler inserts calls to these handlers for checked indexing
+// and arithmetic. Terminate on failure before the invalid operation.
+pub mod panicking {
+    #[derive(Copy, Drop)]
+    pub enum Location { Unknown, At(&'static [u64; 32], u64) }
+    #[intrinsic = "abort"]
+    pub fn abort() -> !;
+    #[lang = "checked_index"]
+    #[track_caller]
+    pub const fn check_bound(index: usize, len: usize) {
+        if index >= len { abort(); }
+    }
+    #[lang = "failed_operator"]
+    pub const fn failed_operator(reason: u8) -> ! { abort() }
+    pub const fn failed_operator_at(reason: u8, file: &'static [u64; 32], number: u64) -> ! { abort() }
+}
+
+#[intrinsic = "wrapping_add"]
+#[lang = "wrapping_add"]
+pub fn wrapping_add<T>(left: T, right: T) -> T;
+#[intrinsic = "wrapping_sub"]
+#[lang = "wrapping_sub"]
+pub fn wrapping_sub<T>(left: T, right: T) -> T;
+#[intrinsic = "overflowing_mul"]
+#[lang = "overflowing_mul"]
+pub fn overflowing_mul<T, Pair>(left: T, right: T) -> Pair;
+#[intrinsic = "truncating_cast"]
+#[lang = "truncating_cast"]
+pub fn truncating_cast<From, To>(value: From) -> To;
+#[intrinsic = "rounding_cast"]
+#[lang = "rounding_cast"]
+pub fn rounding_cast<From, To>(value: From) -> To;
+
+// The Rust dialect lowers wide operators to checked trait calls.
+#[lang = "add"]
+pub trait Add<Rhs = Self> { type Output; fn add(self, rhs: Rhs) -> Self::Output; }
+#[lang = "sub"]
+pub trait Sub<Rhs = Self> { type Output; fn sub(self, rhs: Rhs) -> Self::Output; }
+#[lang = "mul"]
+pub trait Mul<Rhs = Self> { type Output; fn mul(self, rhs: Rhs) -> Self::Output; }
+#[lang = "div"]
+pub trait Div<Rhs = Self> { type Output; fn div(self, rhs: Rhs) -> Self::Output; }
+#[lang = "rem"]
+pub trait Rem<Rhs = Self> { type Output; fn rem(self, rhs: Rhs) -> Self::Output; }
+#[lang = "neg"]
+pub trait Neg { type Output; fn neg(self) -> Self::Output; }
+
+#[intrinsic = "overflowing_add"]
+fn overflowing_add<T, Pair>(left: T, right: T) -> Pair;
+#[intrinsic = "overflowing_sub"]
+fn overflowing_sub<T, Pair>(left: T, right: T) -> Pair;
+
+macro_rules! wide {
+    ($ty:ty, $op:ident, $method:ident, $checked:ident) => {
+        impl $op for $ty {
+            type Output = $ty;
+            fn $method(self, rhs: $ty) -> $ty {
+                let pair = $checked::<$ty, ($ty, bool)>(self, rhs);
+                if pair.1 { panicking::abort(); }
+                pair.0
+            }
+        }
+    };
+}
+wide!(u128, Add, add, overflowing_add);
+wide!(u128, Mul, mul, overflowing_mul);
+wide!(i128, Add, add, overflowing_add);
+wide!(i128, Sub, sub, overflowing_sub);
+
+impl Neg for i128 {
+    type Output = i128;
+    fn neg(self) -> i128 { Sub::sub(0i128, self) }
+}
+impl Div for u128 {
+    type Output = u128;
+    fn div(self, rhs: u128) -> u128 {
+        if rhs == 0 { panicking::abort(); }
+        self / rhs
+    }
+}
+impl Rem for u128 {
+    type Output = u128;
+    fn rem(self, rhs: u128) -> u128 {
+        if rhs == 0 { panicking::abort(); }
+        self % rhs
+    }
+}
+
+pub trait Clone { fn clone(&self) -> Self; }
+
+// The bootstrap target is Linux x86-64. Both conversions preserve all bits.
+pub mod convert {
+    pub trait TryFrom<T> { fn try_from(value: T) -> Result<Self, ()>; }
+    impl TryFrom<u64> for usize {
+        fn try_from(value: u64) -> Result<Self, ()> { Ok(value as usize) }
+    }
+    impl TryFrom<i64> for isize {
+        fn try_from(value: i64) -> Result<Self, ()> { Ok(value as isize) }
+    }
 }

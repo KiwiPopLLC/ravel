@@ -1,11 +1,16 @@
 //! Trait-based serialization, value views and a bounded object adapter.
+mod display;
 mod record;
+mod character;
+mod string;
+pub use string::String;
 pub use record::Record;
 
 #[derive(Drop)]
 pub enum Error {
     TypeMismatch,
     UnknownVariant,
+    UnknownField(Text),
     Number,
     Trailing,
     MissingKey,
@@ -51,12 +56,14 @@ pub fn utf8_error<const N: usize>(bytes: &[u8; N], len: usize) -> usize
     len
 }
 
-#[derive(Clone, Copy)]
+#[derive(Copy)]
 #[derive(Drop)]
 pub struct Text {
     bytes: [u8; 128],
     len: usize,
 }
+impl Clone for Text { fn clone(&self) -> Self { *self } }
+
 
 impl Text {
     pub fn from_bytes<const N: usize>(bytes: &[u8; N], len: usize) -> Result<Text, Error> {
@@ -74,6 +81,7 @@ impl Text {
 
     pub fn len(&self) -> usize { self.len }
     pub fn bytes(&self) -> &[u8; 128] { &self.bytes }
+    pub fn as_bytes(&self) -> &[u8; 128] { self.bytes() }
 
     pub fn same(&self, right: &Text) -> bool {
         if self.len > 128 || self.len != right.len { return false; }
@@ -86,18 +94,22 @@ impl Text {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Copy)]
 #[derive(Drop)]
 pub enum Token { Integer(i32), Open, Close }
+impl Clone for Token { fn clone(&self) -> Self { *self } }
+
 
 /// A list of signed integers and lists. The outer brackets are implicit.
-#[derive(Clone, Copy)]
+#[derive(Copy)]
 #[derive(Drop)]
 pub struct List {
     tokens: [Token; 64],
     len: usize,
     depth: usize,
 }
+impl Clone for List { fn clone(&self) -> Self { *self } }
+
 
 impl List {
     pub fn new() -> List {
@@ -125,13 +137,17 @@ impl List {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Copy)]
 #[derive(Drop)]
 pub enum Value { String(Text), Integer(i32), List(List) }
+impl Clone for Value { fn clone(&self) -> Self { *self } }
 
-#[derive(Clone, Copy)]
+
+#[derive(Copy)]
 #[derive(Drop)]
 pub enum Field { Empty, Named(Text, Value) }
+impl Clone for Field { fn clone(&self) -> Self { *self } }
+
 
 #[derive(Drop)]
 pub struct Object {
@@ -189,18 +205,22 @@ pub trait Decode {
 mod number;
 mod float;
 mod data;
-mod ser;
-mod de;
+pub mod ser;
+pub mod de;
+pub mod tagged;
+pub mod case;
 pub use number::{number_end, Decimal};
-pub use data::{Document, Kind, ValueRef, Children};
+pub use data::{Slot, Entries, Document, Kind, ValueRef, Children};
 pub use ser::{Serialize, SerializerExt, Serializer, Optional, to_value};
-pub use de::{Deserialize, DeserializerExt, Deserializer, from_value};
+pub use de::{DeserializeSeed, IgnoredAny, Deserialize, DeserializerExt, Deserializer, from_value};
 
 mod integers;
 mod visit;
-pub use visit::{Visitor, SeqAccess, MapAccess};
+pub use visit::{EnumAccess, VariantAccess, Visitor, SeqAccess, MapAccess};
 mod collections;
-pub use collections::{Sequence, Map};
+pub use collections::{Sequence, Iter, Map, MapIter, ByteBuf};
 mod derive;
 
 mod tuples;
+pub use data::{from_value_with_path, PathError, Path};
+pub use data::{BorrowDeserialize, BorrowedStr, BorrowedBytes, Owned, from_value_borrowed};

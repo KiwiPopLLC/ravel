@@ -3,7 +3,7 @@ use ravel::{Decimal, Document, Error, Deserializer, Serialize, Deserialize, to_v
 const MAX: u128 = 340282366920938463463374607431768211455;
 const HIGH: i128 = 170141183460469231731687303715884105727;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 struct Wide { small: i128, big: u128, positive: i128 }
 
 pub fn run() -> u8 {

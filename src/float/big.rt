@@ -3,6 +3,7 @@
 //! With 800 significant decimal digits and decimal order at least -324,
 //! the largest power of ten needed is 10^1123 (3731 bits). Normalizing
 //! either operand and doubling a remainder still fits in 4096 bits.
+#[derive(Drop)]
 pub(super) struct Big {
     words: [u32; 128],
     used: usize,
