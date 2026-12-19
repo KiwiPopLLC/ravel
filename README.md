@@ -313,4 +313,23 @@ field identifiers unchanged. Case conversion affects ASCII letters.
 An explicit field rename overrides the rule. Aliases still refer to
 literal input keys. Combine with `deny_unknown_fields` in the same
 container attribute. Positional decoding is unchanged. The rule applies
-to this struct's fields only. Enum variant renaming remains unsupported.
+to this struct's fields only.
+
+### Naming enum variants
+
+The same eight `rename_all` rules apply to enum variants in `record!`.
+Use just the naming rule for external tags or combine it with `tag`
+and optional `content` for internal and adjacent representations.
+
+```rattle
+ravel::record! {
+    #[ravel(rename_all = "snake_case", tag = "kind")]
+    enum Job { StartNow { job_id: u32 }, HTTPReady }
+}
+```
+
+The wire names are `start_now` and `h_t_t_p_ready`. As in Serde, each
+capital begins a word. Variant fields retain their original names.
+The conversion handles ASCII letters and returns `Error::Capacity` if
+separator insertion exceeds 128 bytes. Per-variant overrides and
+`rename_all_fields` are not implemented.

@@ -8,6 +8,7 @@ pub struct App {
 
 
 pub fn test() -> u8 {
+    let variants = named_variants(); if variants != 0 { return variants; }
     let rc = cases(); if rc != 0 { return rc; }
     let rc = containers(); if rc != 0 { return rc; }
     let bare = untagged();
@@ -241,4 +242,29 @@ fn cases() -> u8 {
     if let Err(_) = root.get(b"count", 5) { return 215; }
     let back: Result<CaseUser, ravel::Error> = from_value(&doc);
     match back { Ok(u) => if u.user_id == 7 && u.is_active && u.retry_count == 3 { 0 } else { 216 }, _ => 217 }
+}
+
+ravel::record! {
+    #[ravel(rename_all = "snake_case", tag = "op")]
+    enum WireAction { GetID, AddUser(CaseUser) }
+}
+
+fn named_variants() -> u8 {
+    use ravel::Deserializer;
+    let mut doc = Document::<16, 96>::new();
+    let user = CaseUser { user_id: 3, is_active: true, retry_count: 0 };
+    if let Err(_) = to_value(&WireAction::AddUser(user), &mut doc) { return 218; }
+    let root = match doc.root() { Ok(v) => v, _ => return 219 };
+    let tag = match root.get(b"op", 2) { Ok(v) => v, _ => return 220 };
+    let expected = match ravel::Text::from_bytes(b"add_user", 8) { Ok(s) => s, _ => return 227 };
+    match tag.as_str() { Ok(s) => if !s.same(&expected) { return 221; }, _ => return 222 }
+    let back: Result<WireAction, ravel::Error> = from_value(&doc);
+    match back { Ok(WireAction::AddUser(user)) => if user.user_id != 3 { return 223; }, _ => return 224 }
+    let capitals = [b'A'; 128];
+    match ravel::case::variant(ravel::case::VariantRule::Snake, &capitals, 65) {
+        Err(ravel::Error::Capacity) => {}, _ => return 225,
+    }
+    match ravel::case::variant(ravel::case::VariantRule::Snake, &capitals, 64) {
+        Ok((_, 127)) => 0, _ => 226,
+    }
 }
