@@ -1,0 +1,119 @@
+#![dialect(Rust)]
+//! Optional page-backed sequence. The initialized prefix owns its elements.
+use core::operations;
+use crate::{Error, Serialize, Serializer, SerializerExt, Deserialize, Deserializer, Kind};
+
+// A zero result signals that doubling would exceed isize::MAX.
+#[total]
+fn next_mapping(bytes: usize) -> usize
+    ensures { result ≤ 9223372036854775807 }
+    ensures { bytes ≡ 0 → result ≡ 4096 }
+    ensures { result ≡ 0 ↔ 4611686018427387903 < bytes }
+    ensures { 0 < bytes → bytes ≤ 4611686018427387903 → result ≡ bytes + bytes }
+{
+    if bytes == 0 { 4096 }
+    else if bytes > 4611686018427387903usize { 0 }
+    else { bytes * 2 }
+}
+
+pub struct Growable<T> {
+    data: *mut T,
+    bytes: usize,
+    len: usize,
+}
+
+impl<T> Growable<T> {
+    pub fn new() -> Self { Growable { data: core::ptr::null_mut(), bytes: 0, len: 0 } }
+    pub fn len(&self) -> usize { self.len }
+
+    pub fn get(&self, index: usize) -> Result<&T, Error> {
+        if index >= self.len { return Err(Error::Index); }
+        // Only initialized slots can be borrowed. Growth requires exclusive access.
+        Ok(unsafe { &*self.data.add(index) })
+    }
+
+    pub fn get_mut(&mut self, index: usize) -> Result<&mut T, Error> {
+        if index >= self.len { return Err(Error::Index); }
+        // Exclusive borrow of one initialized slot.
+        Ok(unsafe { &mut *self.data.add(index) })
+    }
+
+    pub fn push(&mut self, item: T) -> Result<(), Error> {
+        // Use a real aligned mapping even for zero-sized types.
+        let size = unsafe { operations::size_of::<T>() };
+        let align = unsafe { operations::align_of::<T>() };
+        if align > 4096 || self.len == 9223372036854775807usize { return Err(Error::Capacity); }
+        if self.bytes == 0 || (size != 0 && self.len >= self.bytes / size) {
+            let mut next = next_mapping(self.bytes);
+            while next != 0 && size != 0 && self.len >= next / size {
+                next = next_mapping(next);
+            }
+            if next == 0 { return Err(Error::Capacity); }
+            // No outstanding borrows. Remapping transfers the initialized
+            // prefix on success and leaves the old mapping intact on failure.
+            let ptr = if self.bytes == 0 {
+                unsafe { operations::map_pages(next) }
+            } else {
+                unsafe { operations::remap_pages(self.data as *mut u8, self.bytes, next) }
+            };
+            if ptr.is_null() { return Err(Error::Capacity); }
+            self.data = ptr as *mut T;
+            self.bytes = next;
+        }
+        // Space for one aligned, uninitialized T is available at len.
+        unsafe { operations::store(self.data.add(self.len), item); }
+        self.len += 1;
+        Ok(())
+    }
+}
+
+impl<T> Drop for Growable<T> {
+    fn drop(&mut self) {
+        while self.len > 0 {
+            self.len -= 1;
+            // Each initialized element is dropped once, before unmapping.
+            unsafe { operations::drop_in_place(self.data.add(self.len)); }
+        }
+        if self.bytes != 0 {
+            unsafe { operations::unmap_pages(self.data as *mut u8, self.bytes); }
+        }
+    }
+}
+impl<T: Serialize> Serialize for Growable<T> {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        if let Err(e) = s.serialize_seq() { return Err(e); }
+        let mut i = 0usize;
+        while i < self.len {
+            let item = match self.get(i) { Ok(v) => v, Err(e) => return Err(e) };
+            if let Err(e) = s.serialize_element(item) { return Err(e); }
+            i += 1;
+        }
+        s.end()
+    }
+}
+
+impl<T: Deserialize> Deserialize for Growable<T> {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
+        let mut out = Growable::<T>::new();
+        let mut pos = 0usize;
+        while out.len() < input.len() {
+            let child = match input.next_item(&mut pos) { Ok(v) => v, Err(e) => return Err(e) };
+            let item = match T::deserialize(&child) {
+                Ok(v) => v,
+                Err(e) => return Err(if input.detailed() { e.at_index(out.len()) } else { e }),
+            };
+            if let Err(e) = out.push(item) { return Err(e); }
+        }
+        Ok(out)
+    }
+}
+
+impl<T> Growable<T> {
+    pub fn as_slice(&self) -> &[T] {
+        if self.len == 0 { return &[]; }
+        // A nonempty sequence owns an aligned mapping containing exactly
+        // this initialized prefix. Mutation or relocation needs &mut self.
+        unsafe { core::slice::from_raw_parts(self.data, self.len) }
+    }
+}

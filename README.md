@@ -1,6 +1,6 @@
 # Ravel
 
-A format-independent serialization library for [Rattle](https://github.com/anthropics/rattle), inspired by [Serde’s data model](https://serde.rs/data-model.html). Ravel owns no runtime, allocator or I/O. [Ravel JSON](https://github.com/KiwiPopLLC/ravel-json) is one format adapter.
+A format-independent serialization library for [Rattle](https://github.com/anthropics/rattle), inspired by [Serde’s data model](https://serde.rs/data-model.html). The bounded APIs require no runtime, allocator or I/O. [Ravel JSON](https://github.com/KiwiPopLLC/ravel-json) is one format adapter.
 
 ## Derive both directions
 
@@ -18,6 +18,25 @@ struct Item { id: u64, state: State }
 ```
 
 Field order determines write order. On read, fields are selected by name, unknown fields are ignored, and a required missing field or ambiguous name is an error. Unit variants use their names as strings. A single-payload variant such as `Count(3)` maps to a one-entry object like `{"Count":3}`. A named variant such as `Opened { id: Id(42), active: true }` maps to `{"Opened":{"id":42,"active":true}}`. A single-field tuple struct such as `struct Id(u32);` uses the inner value's representation. Unrecognized tags return `Error::UnknownVariant`. Encoded names may use up to 128 UTF-8 bytes.
+
+### Additional derive shapes
+
+Use one representation per enum. See [the shape tests](tests/shapes.rt).
+
+- `#[ravel(tag = "kind")]` supports unit and named variants. A variant
+  `Move { x: 1 }` becomes `{"kind":"Move","x":1}`.
+- `#[ravel(tag = "type", content = "data")]` supports newtype variants.
+  `Count(3)` becomes `{"type":"Count","data":3}`.
+- `#[ravel(untagged)]` supports newtype variants. The first variant that
+  decodes the input wins. If none match, decoding returns `UnknownVariant`.
+- An enum consisting of two-field tuple variants uses external tags and
+  a pair as the payload, for example `{"Point":[1,2]}`.
+
+Use `#[ravel(flatten)]` alone on a concrete named struct field to write
+its fields directly into the parent. The nested decoder sees the whole
+object. Choose disjoint wire names and aliases. Both structs must tolerate
+unknown fields. Strict parents return `InvalidSchema`. Maps that collect
+all remaining keys are unsupported.
 
 ### Wire names, omitted fields and strict decoding
 
@@ -62,7 +81,7 @@ ravel::record! {
 }
 ```
 
-A default is evaluated only for a missing key. It never hides invalid input. A skipped field is omitted when serializing and initialized from the expression when reading, even if the input supplied a value. Use distinct wire names. For variants with multiple unnamed fields or custom validation, write the traits directly. Derived code needs `core::stringify!`, string length and byte access. The pinned standard core supplies them.
+A default is evaluated only for a missing key. It never hides invalid input. A skipped field is omitted when serializing and initialized from the expression when reading, even if the input supplied a value. Use distinct wire names. For other tuple variant shapes or custom validation, write the traits directly. Derived code needs `core::stringify!`, string length and byte access. The pinned standard core supplies them.
 
 ## Serialize and deserialize
 
@@ -83,6 +102,11 @@ fn round_trip() -> Result<(i32, Optional<u8>), Error> {
 }
 ```
 
+- `Growable<T>` is an optional owned sequence backed by host page mappings.
+  It allocates on first push, doubles storage as needed, and drops every
+  element before releasing storage. Use `get`, `get_mut`, `push` and `len`.
+  Mapping failure or alignment above 4096 bytes returns `Capacity`.
+  A document used to serialize or decode the sequence still has its own limits.
 - Built-in mappings include unit, booleans, signed and unsigned integers through 128 bits, finite `f32` and `f64`, UTF-8 `Text`, tuples of 1 through 16 elements, `Optional<T>`, externally tagged `Result<T, X>`, byte arrays, `Sequence<T, N>` and ordered `Map<T, N>` with unique `Text` keys. Sequences and maps can hold non-copyable droppable values. Use `Map::set` to update a key or `insert` to reject duplicates. `Set<T, N>` retains the first occurrence of each equal value in input order. Map and set membership use linear search. Arrays `[T; N]` decode exactly N elements, including nested arrays, and need temporary space for N optional elements.
 - `StringBuf<N>` stores up to N UTF-8 bytes. `bytes()` returns the entire storage, of which only `len()` bytes are valid. Borrowed `&str` output uses a 256-byte scratch buffer. `Text` remains 128 bytes.
 - `OwnedValue<E, B>` copies an arbitrary subtree, including exact number spelling, into independent document storage. Its default serializes as null. Reserve at least one event for `root()`. A custom decoder must implement `Deserializer::replay` to support owned dynamic fields.
@@ -135,6 +159,21 @@ zeros, exponent signs and values larger than a machine integer.
 of an integer without converting through floating point. Borrowed document
 numbers remain limited by the document's byte capacity.
 
+## Grow a tree
+
+Use `DynamicDocument::new()` as a serializer to grow node and scalar storage
+on demand. A complete tree owns both page mappings. `root()` borrows a
+`DynamicValue` and rejects incomplete documents. Use the `Deserializer`
+methods for indexed access and typed decoding. `get` selects the final
+matching key. Entry iteration and replay retain repeated keys in original
+order. Fixed `Document` keeps its existing ambiguity checks.
+
+A dynamic subtree serializes iteratively. Implement `Serializer::serialize_scalar`
+for tokens longer than the default 128-byte scratch buffer. Use `byte(i)`
+for individual decoded string or exact numeric bytes. Dynamic documents
+and the JSON writer accept long tokens. Discard a document after an
+allocation failure. Dropping it releases the mappings without recursion.
+
 ## Borrow a tree
 
 `Document<E, B>` is caller-owned storage. Each scalar costs one of the `E` event slots. Each array or object costs two plus its contents, including a string per key. The `B` bytes hold all decoded strings, keys and decimal spellings together. There is no separate depth limit. Choose capacities to fit the stack. `to_value` resets the document on entry and clears it on failure. Direct calls on the serializer may leave an unfinished document. Call `clear` before retrying.
@@ -173,3 +212,9 @@ rattle build --unproved --library-crates core --crate-name app --output ./test-a
 The fast test skips verification. A verified build must pass the contracts, theorem and typing steps for the libraries, then check the application's theorem and Linux verdict. Include [proofs/Lib.antt](proofs/Lib.antt) as `--antt Lib.antt=proofs/Lib.antt` in this library's theorem step. It selects the standard core tactic.
 
 The crate root uses plain Rattle. Modules marked `#![dialect(Rust)]` use runtime bounds and arithmetic checks, and integer casts there can truncate. The proof covers safety under the declared contracts. It allows panics and does not establish complete format correctness. Run the test program as a separate behavior check.
+
+The focused theorem and typing checks pass for `--only growing-next_mapping`
+with `--max-type-depth 12`. They cover the initial 4096-byte mapping,
+doubling, and the refusal to grow beyond the signed pointer-size limit.
+The full theorem still needs proofs of the raw pointer, slice and mapping
+operations in [Growable](src/growing.rt).

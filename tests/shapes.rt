@@ -11,6 +11,12 @@ enum Event {
 }
 
 pub fn run() -> u8 {
+    let grown = growth();
+    if grown != 0 { return grown; }
+    let flat = flattened();
+    if flat != 0 { return flat; }
+    let code = representations();
+    if code != 0 { return code; }
     let mut doc = Document::<64, 256>::new();
     let tuple = (Event::Closed, Event::Moved(Id(23)), Event::Opened { id: Id(42), active: true });
     if let Err(_) = to_value(&tuple, &mut doc) { return 175; }
@@ -45,5 +51,78 @@ pub fn run() -> u8 {
     if !root.is_number() || root.is_i64() || root.is_u64() { return 196; }
     let again = match root.as_number() { Ok(n) => n, Err(_) => return 197 };
     if again.len() != 10 || again.bytes()[6] != b'E' || again.bytes()[9] != b'1' { return 198; }
+    0
+}
+
+#[derive(Serialize, Deserialize)]
+#[ravel(tag = "kind")]
+enum Action { Stop, Move { x: u32, y: u32 } }
+
+#[derive(Serialize, Deserialize)]
+#[ravel(tag = "type", content = "data")]
+enum Adjacent { Count(u32), Ready(bool) }
+
+#[derive(Serialize, Deserialize)]
+#[ravel(untagged)]
+enum Scalar { Small(u8), Wide(u32), Flag(bool) }
+
+#[derive(Serialize, Deserialize)]
+enum Pair { Point(u32, u32), State(bool, u32) }
+
+fn representations() -> u8 {
+    let mut doc = Document::<64, 256>::new();
+    let values = (Action::Stop, Action::Move { x: 1, y: 2 }, Adjacent::Ready(true),
+        Scalar::Wide(300), Scalar::Wide(7), Pair::State(false, 3));
+    if let Err(_) = to_value(&values, &mut doc) { return 201; }
+    let out: Result<(Action, Action, Adjacent, Scalar, Scalar, Pair), Error> = from_value(&doc);
+    match out {
+        Ok((Action::Stop, Action::Move { x: 1, y: 2 }, Adjacent::Ready(true),
+            Scalar::Wide(300), Scalar::Small(7), Pair::State(false, 3))) => {},
+        _ => return 202,
+    }
+    if let Err(_) = to_value(&Action::Stop, &mut doc) { return 203; }
+    let bad: Result<Adjacent, Error> = from_value(&doc);
+    match bad { Err(Error::MissingKey) => {}, _ => return 204 }
+    let unknown: Result<Scalar, Error> = from_value(&doc);
+    match unknown { Err(Error::UnknownVariant) => 0, _ => 205 }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Inner { #[ravel(rename = "flag")] active: bool }
+
+#[derive(Serialize, Deserialize)]
+struct Flat { id: u32, #[ravel(flatten)] item: Inner, count: u32 }
+
+#[derive(Serialize, Deserialize)]
+struct Wire { flag: bool, id: u32, count: u32 }
+
+fn flattened() -> u8 {
+    let mut doc = Document::<16, 64>::new();
+    let flat = Flat { id: 7, item: Inner { active: true }, count: 2 };
+    if let Err(_) = to_value(&flat, &mut doc) { return 210; }
+    let out: Result<Wire, Error> = from_value(&doc);
+    match out { Ok(Wire { flag: true, id: 7, count: 2 }) => {}, _ => return 211 }
+    if let Err(_) = to_value(&Wire { flag: false, id: 8, count: 3 }, &mut doc) { return 212; }
+    let read: Result<Flat, Error> = from_value(&doc);
+    match read { Ok(Flat { id: 8, item: Inner { active: false }, count: 3 }) => 0, _ => 213 }
+}
+
+fn growth() -> u8 {
+    let mut seq = ravel::Growable::<u64>::new();
+    if let Ok(_) = seq.get(0) { return 214; }
+    let mut i = 0u64;
+    while i < 1025 {
+        if let Err(_) = seq.push(i) { return 215; }
+        i += 1;
+    }
+    match seq.get_mut(0) { Ok(slot) => *slot = 42, _ => return 216 }
+    let mut doc = Document::<1027, 4096>::new();
+    if let Err(_) = to_value(&seq, &mut doc) { return 217; }
+    let decoded: Result<ravel::Growable<u64>, Error> = from_value(&doc);
+    let result = match decoded { Ok(values) => values, _ => return 218 };
+    if result.len() != 1025 { return 219; }
+    match result.get(0) { Ok(v) => if *v != 42 { return 220; }, _ => return 221 }
+    match result.get(1024) { Ok(v) => if *v != 1024 { return 222; }, _ => return 223 }
+    if let Ok(_) = result.get(1025) { return 224; }
     0
 }

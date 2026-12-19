@@ -1,0 +1,228 @@
+#![dialect(Rust)]
+//! Page-backed preorder tree. Child links and parent links are offsets,
+//! so growing either allocation never invalidates a node.
+use crate::{Deserialize, Deserializer, Error, Growable, Kind, Serialize, Serializer, Text};
+
+const ROOT: usize = 18446744073709551615;
+
+#[derive(Clone, Copy)]
+struct Node { kind: Kind, start: usize, len: usize, after: usize }
+
+pub struct DynamicDocument {
+    nodes: Growable<Node>,
+    bytes: Growable<u8>,
+    parent: usize,
+}
+
+impl DynamicDocument {
+    pub fn new() -> Self {
+        DynamicDocument { nodes: Growable::new(), bytes: Growable::new(), parent: ROOT }
+    }
+
+    pub fn root(&self) -> Result<DynamicValue<'_>, Error> {
+        if self.parent != ROOT || self.nodes.len() == 0 { return Err(Error::Unbalanced); }
+        Ok(DynamicValue { nodes: self.nodes.as_slice(), bytes: self.bytes.as_slice(), index: 0 })
+    }
+
+    fn append(&mut self, kind: Kind, start: usize, len: usize) -> Result<(), Error> {
+        let at = self.nodes.len();
+        if self.parent == ROOT {
+            if at != 0 { return Err(Error::Trailing); }
+        } else {
+            let p = self.nodes.as_slice()[self.parent];
+            if let Kind::Object = p.kind {
+                if p.len % 2 == 0 {
+                    match kind { Kind::String => {}, _ => return Err(Error::TypeMismatch) }
+                }
+            }
+        }
+        if let Err(e) = self.nodes.push(Node { kind, start, len, after: at + 1 }) { return Err(e); }
+        if self.parent != ROOT {
+            match self.nodes.get_mut(self.parent) { Ok(p) => p.len += 1, Err(e) => return Err(e) }
+        }
+        match kind { Kind::Array | Kind::Object => self.parent = at, _ => {} }
+        Ok(())
+    }
+
+    fn scalar<const N: usize>(&mut self, kind: Kind, data: &[u8; N], len: usize) -> Result<(), Error> {
+        let start = self.bytes.len();
+        let mut i = 0usize;
+        while i < len {
+            if let Err(e) = self.bytes.push(data[i]) { return Err(e); }
+            i += 1;
+        }
+        self.append(kind, start, len)
+    }
+}
+
+impl Serializer for DynamicDocument {
+    fn serialize_scalar(&mut self, v: &DynamicValue<'_>) -> Result<(), Error> {
+        if !v.is_string() && !v.is_number() { return Err(Error::TypeMismatch); }
+        let start = self.bytes.len();
+        let node = v.node();
+        let mut i = 0usize;
+        while i < node.len {
+            if let Err(e) = self.bytes.push(v.bytes[node.start + i]) { return Err(e); }
+            i += 1;
+        }
+        self.append(node.kind, start, node.len)
+    }
+    fn serialize_unit(&mut self) -> Result<(), Error> { self.append(Kind::Null, 0, 0) }
+    fn serialize_bool(&mut self, b: bool) -> Result<(), Error> {
+        self.append(Kind::Bool, if b { 1 } else { 0 }, 0)
+    }
+    fn serialize_str<const N: usize>(&mut self, data: &[u8; N], len: usize) -> Result<(), Error> {
+        if len > N { return Err(Error::Capacity); }
+        let at = crate::utf8_error(data, len);
+        if at != len { return Err(Error::InvalidUtf8(at)); }
+        self.scalar(Kind::String, data, len)
+    }
+    fn serialize_number<const N: usize>(&mut self, data: &[u8; N], len: usize) -> Result<(), Error> {
+        match crate::number_end(data, 0, len) {
+            Ok(end) => if end != len { return Err(Error::Number); },
+            Err(_) => return Err(Error::Number),
+        }
+        self.scalar(Kind::Number, data, len)
+    }
+    fn serialize_seq(&mut self) -> Result<(), Error> { self.append(Kind::Array, self.parent, 0) }
+    fn serialize_map(&mut self) -> Result<(), Error> { self.append(Kind::Object, self.parent, 0) }
+    fn end(&mut self) -> Result<(), Error> {
+        if self.parent == ROOT { return Err(Error::Unbalanced); }
+        let node = self.nodes.as_slice()[self.parent];
+        if let Kind::Object = node.kind {
+            if node.len % 2 != 0 { return Err(Error::Unbalanced); }
+        }
+        let after = self.nodes.len() + 1;
+        let end = Node { kind: Kind::End, start: self.parent, len: 0, after };
+        if let Err(e) = self.nodes.push(end) { return Err(e); }
+        match self.nodes.get_mut(self.parent) { Ok(p) => p.after = after, Err(e) => return Err(e) }
+        self.parent = node.start;
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct DynamicValue<'a> { nodes: &'a [Node], bytes: &'a [u8], index: usize }
+
+impl<'a> DynamicValue<'a> {
+    fn node(&self) -> Node { self.nodes[self.index] }
+    fn at(&self, index: usize) -> Self { DynamicValue { nodes: self.nodes, bytes: self.bytes, index } }
+    pub fn decode<T: Deserialize>(&self) -> Result<T, Error> { T::deserialize(self) }
+    pub fn is_string(&self) -> bool { match self.node().kind { Kind::String => true, _ => false } }
+    pub fn is_number(&self) -> bool { match self.node().kind { Kind::Number => true, _ => false } }
+    pub fn byte(&self, i: usize) -> Result<u8, Error> {
+        if !self.is_number() && !self.is_string() { return Err(Error::TypeMismatch); }
+        let node = self.node();
+        if i >= node.len { return Err(Error::Index); }
+        Ok(self.bytes[node.start + i])
+    }
+
+    fn advance(&self, pos: &mut usize) -> Result<Self, Error> {
+        let first = self.index + 1;
+        if *pos >= self.node().after - 1 - first { return Err(Error::Index); }
+        let at = first + *pos;
+        let node = self.nodes[at];
+        if let Kind::End = node.kind { return Err(Error::Index); }
+        *pos = node.after - first;
+        Ok(self.at(at))
+    }
+}
+
+impl<'a> Deserializer for DynamicValue<'a> {
+    fn replay<S: Serializer>(&self, s: &mut S) -> Result<(), Error> { self.serialize(s) }
+    fn kind(&self) -> Kind { self.node().kind }
+    fn len(&self) -> usize {
+        let n = self.node();
+        match n.kind { Kind::Object => n.len / 2, _ => n.len }
+    }
+    fn next_item(&self, pos: &mut usize) -> Result<Self, Error> {
+        match self.kind() { Kind::Array => self.advance(pos), _ => Err(Error::TypeMismatch) }
+    }
+    fn next_pair(&self, pos: &mut usize) -> Result<(Self, Self), Error> {
+        match self.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
+        let key = match self.advance(pos) { Ok(v) => v, Err(e) => return Err(e) };
+        if !key.is_string() { return Err(Error::TypeMismatch); }
+        match self.advance(pos) { Ok(value) => Ok((key, value)), Err(e) => Err(e) }
+    }
+    fn get_index(&self, index: usize) -> Result<Self, Error> {
+        match self.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
+        if index >= self.len() { return Err(Error::Index); }
+        let mut pos = 0usize;
+        let mut i = 0usize;
+        while i < index {
+            if let Err(e) = self.advance(&mut pos) { return Err(e); }
+            i += 1;
+        }
+        self.advance(&mut pos)
+    }
+    fn get_entry(&self, index: usize) -> Result<(Self, Self), Error> {
+        match self.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
+        if index >= self.len() { return Err(Error::Index); }
+        let mut pos = 0usize;
+        let mut i = 0usize;
+        while i < index {
+            if let Err(e) = self.next_pair(&mut pos) { return Err(e); }
+            i += 1;
+        }
+        self.next_pair(&mut pos)
+    }
+    /// Match serde_json's last-value lookup while retaining source order.
+    fn get<const N: usize>(&self, key: &[u8; N], len: usize) -> Result<Self, Error> {
+        match self.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
+        if len > N { return Err(Error::Capacity); }
+        let mut pos = 0usize;
+        let mut found = ROOT;
+        while pos < self.node().after - self.index - 2 {
+            let (k, v) = match self.next_pair(&mut pos) { Ok(pair) => pair, Err(e) => return Err(e) };
+            if k.len() == len {
+                let mut i = 0usize;
+                while i < len && key[i] == k.bytes[k.node().start + i] { i += 1; }
+                if i == len { found = v.index; }
+            }
+        }
+        if found == ROOT { return Err(Error::MissingKey); }
+        Ok(self.at(found))
+    }
+    fn copy_to<const N: usize>(&self, out: &mut [u8; N]) -> Result<usize, Error> {
+        if !self.is_number() && !self.is_string() { return Err(Error::TypeMismatch); }
+        let node = self.node();
+        if node.len > N { return Err(Error::Capacity); }
+        let mut i = 0usize;
+        while i < node.len { out[i] = self.bytes[node.start + i]; i += 1; }
+        Ok(node.len)
+    }
+    fn as_bool(&self) -> Result<bool, Error> {
+        match self.kind() { Kind::Bool => Ok(self.node().start != 0), _ => Err(Error::TypeMismatch) }
+    }
+    fn as_str(&self) -> Result<Text, Error> {
+        if !self.is_string() { return Err(Error::TypeMismatch); }
+        let mut buf = [0u8; 128];
+        match self.copy_to(&mut buf) { Ok(n) => Text::from_bytes(&buf, n), Err(e) => Err(e) }
+    }
+    fn as_i64(&self) -> Result<i64, Error> {
+        match crate::Decimal::deserialize(self) { Ok(v) => v.as_i64(), Err(e) => Err(e) }
+    }
+    fn as_u64(&self) -> Result<u64, Error> {
+        match crate::Decimal::deserialize(self) { Ok(v) => v.as_u64(), Err(e) => Err(e) }
+    }
+}
+
+impl<'a> Serialize for DynamicValue<'a> {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        let mut i = self.index;
+        while i < self.node().after {
+            let v = self.at(i);
+            let result = match v.kind() {
+                Kind::String | Kind::Number => s.serialize_scalar(&v),
+                Kind::Null => s.serialize_unit(),
+                Kind::Bool => s.serialize_bool(v.node().start != 0),
+                Kind::Array => s.serialize_seq(),
+                Kind::Object => s.serialize_map(),
+                Kind::End => s.end(),
+            };
+            if let Err(e) = result { return Err(e); }
+            i += 1;
+        }
+        Ok(())
+    }
+}

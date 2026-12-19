@@ -23,6 +23,8 @@ impl Deserialize for Item {
 }
 
 pub fn test() -> u8 {
+    let code = check_dynamic();
+    if code != 0 { return code; }
     let original = Item { signed: -9223372036854775807 - 1, unsigned: 18446744073709551615, flag: true };
     let mut doc = Document::<16, 128>::new();
     if let Err(_) = to_value(&original, &mut doc) { return 41; }
@@ -55,4 +57,30 @@ fn more() -> u8 {
     let last: i16 = match clone.element(3) { Ok(v) => v, Err(_) => return 58 };
     if last != 300 { return 59; }
     super::access::test()
+}
+
+fn check_dynamic() -> u8 {
+    let mut doc = ravel::DynamicDocument::new();
+    if let Ok(_) = doc.root() { return 201; }
+    if let Err(_) = doc.serialize_map() { return 202; }
+    if let Ok(_) = doc.serialize_bool(true) { return 203; }
+    if let Err(_) = doc.serialize_str(b"values", 6) { return 204; }
+    if let Ok(_) = doc.end() { return 205; }
+    if let Err(_) = doc.serialize_seq() { return 206; }
+    let mut i = 0u64;
+    while i < 1024 {
+        if let Err(_) = doc.serialize_u64(i) { return 207; }
+        i += 1;
+    }
+    if let Err(_) = doc.end() { return 208; }
+    if let Ok(_) = doc.root() { return 209; }
+    if let Err(_) = doc.end() { return 210; }
+    if let Ok(_) = doc.serialize_unit() { return 211; }
+    let root = match doc.root() { Ok(v) => v, _ => return 212 };
+    let values: ravel::Growable<u64> = match root.field(b"values") { Ok(v) => v, _ => return 213 };
+    if values.len() != 1024 { return 214; }
+    match values.get(1023) { Ok(v) => if *v != 1023 { return 215; }, _ => return 216 }
+    let mut again = ravel::DynamicDocument::new();
+    if let Err(_) = root.serialize(&mut again) { return 217; }
+    match again.root() { Ok(_) => 0, _ => 218 }
 }
