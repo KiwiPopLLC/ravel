@@ -1,6 +1,16 @@
 use ravel::{Deserialize, Serializer, Deserializer, Visitor, SeqAccess, MapAccess, Optional, Text, Document, Error, to_value};
 
 #[derive(Drop)]
+struct Scale { factor: i32 }
+
+impl ravel::DeserializeSeed for Scale {
+    type Value = i32;
+    fn deserialize<D: Deserializer>(self, input: &D) -> Result<i32, Error> {
+        match i32::deserialize(input) { Ok(v) => Ok(self.factor * v), Err(e) => Err(e) }
+    }
+}
+
+#[derive(Drop)]
 struct Total {}
 
 impl Visitor<i32> for Total {
@@ -11,7 +21,7 @@ impl Visitor<i32> for Total {
     fn visit_seq<D: Deserializer>(&mut self, seq: &mut SeqAccess<'_, D>) -> Result<i32, Error> {
         let mut total = 0i32;
         while seq.size_hint() != 0 {
-            let item: Result<Optional<i32>, Error> = seq.next_element();
+            let item: Result<Optional<i32>, Error> = seq.next_element_seed(Scale { factor: 1 });
             match item {
                 Ok(Optional::Some(v)) => total += v,
                 _ => return Err(Error::Index),
@@ -27,7 +37,7 @@ impl Visitor<i32> for Total {
             match map.next_key::<Text>() { Ok(Optional::Some(_)) => {}, _ => return Err(Error::Index) }
             if let Ok(_) = map.next_key::<Text>() { return Err(Error::Index); }
             if let Ok(_) = map.next_value::<bool>() { return Err(Error::Index); }
-            total = match map.next_value::<i32>() { Ok(n) => n, Err(e) => return Err(e) };
+            total = match map.next_value_seed(Scale { factor: 1 }) { Ok(n) => n, Err(e) => return Err(e) };
         }
         loop {
             let item: Result<Optional<(Text, i32)>, Error> = map.next_entry();

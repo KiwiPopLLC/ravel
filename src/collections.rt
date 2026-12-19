@@ -51,19 +51,40 @@ impl<T: Deserialize + core::Copy, const N: usize> Deserialize for Sequence<T, N>
     }
 }
 
-impl<const N: usize> Deserialize for [u8; N] {
-    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
-        match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
-        if input.len() != N { return Err(Error::Index); }
-        let mut bytes = [0u8; N];
-        let mut i = 0usize;
-        while i < N {
-            bytes[i] = match input.element(i) { Ok(v) => v, Err(e) => return Err(e) };
-            i += 1;
+// A concrete initial value allows exact-size decoding without uninitialized memory.
+macro_rules! array {
+    ($ty:ty, $zero:expr) => {
+        impl<const N: usize> Deserialize for [$ty; N] {
+            fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+                match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
+                if input.len() != N { return Err(Error::Index); }
+                let mut items = [$zero; N];
+                let mut i = 0usize;
+                while i < N {
+                    items[i] = match input.element(i) { Ok(v) => v, Err(e) => return Err(e) };
+                    i += 1;
+                }
+                Ok(items)
+            }
         }
-        Ok(bytes)
-    }
+    };
 }
+
+array!(bool, false);
+array!(u8, 0u8);
+array!(u16, 0u16);
+array!(u32, 0u32);
+array!(u64, 0u64);
+array!(u128, 0u128);
+array!(usize, 0usize);
+array!(i8, 0i8);
+array!(i16, 0i16);
+array!(i32, 0i32);
+array!(i64, 0i64);
+array!(i128, 0i128);
+array!(isize, 0isize);
+array!(f32, 0.0f32);
+array!(f64, 0.0f64);
 
 #[derive(Copy)]
 pub struct Map<T, const N: usize> {

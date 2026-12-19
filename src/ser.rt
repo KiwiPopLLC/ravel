@@ -15,6 +15,50 @@ pub trait Serializer {
     fn serialize_map(&mut self) -> Result<(), Error>;
     fn end(&mut self) -> Result<(), Error>;
 
+    fn is_human_readable(&self) -> bool { true }
+    fn serialize_none(&mut self) -> Result<(), Error> { self.serialize_unit() }
+    fn serialize_some<T: Serialize>(&mut self, value: &T) -> Result<(), Error> { value.serialize(self) }
+    fn serialize_unit_struct(&mut self) -> Result<(), Error> { self.serialize_unit() }
+    fn serialize_tuple_struct(&mut self) -> Result<(), Error> { self.serialize_seq() }
+    fn serialize_newtype_struct<T: Serialize>(&mut self, value: &T) -> Result<(), Error> {
+        value.serialize(self)
+    }
+
+    fn serialize_bytes<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), Error> {
+        if len > N { return Err(Error::Index); }
+        if let Err(e) = self.serialize_seq() { return Err(e); }
+        let mut i = 0usize;
+        while i < len {
+            if let Err(e) = self.serialize_u8(bytes[i]) { return Err(e); }
+            i += 1;
+        }
+        self.end()
+    }
+
+    fn serialize_i8(&mut self, value: i8) -> Result<(), Error> {
+        self.serialize_i64(value as i64)
+    }
+
+    fn serialize_i16(&mut self, value: i16) -> Result<(), Error> {
+        self.serialize_i64(value as i64)
+    }
+
+    fn serialize_i32(&mut self, value: i32) -> Result<(), Error> {
+        self.serialize_i64(value as i64)
+    }
+
+    fn serialize_u8(&mut self, value: u8) -> Result<(), Error> {
+        self.serialize_u64(value as u64)
+    }
+
+    fn serialize_u16(&mut self, value: u16) -> Result<(), Error> {
+        self.serialize_u64(value as u64)
+    }
+
+    fn serialize_u32(&mut self, value: u32) -> Result<(), Error> {
+        self.serialize_u64(value as u64)
+    }
+
     fn serialize_f32(&mut self, value: f32) -> Result<(), Error> {
         match crate::Decimal::from_f32(value) {
             Ok(number) => self.serialize_number(number.bytes(), number.len()),
@@ -101,8 +145,8 @@ pub enum Optional<T> { None, Some(T) }
 impl<T: Serialize> Serialize for Optional<T> {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
         match self {
-            Optional::Some(it) => it.serialize(s),
-            Optional::None => s.serialize_unit(),
+            Optional::Some(it) => s.serialize_some(it),
+            Optional::None => s.serialize_none(),
         }
     }
 }

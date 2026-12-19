@@ -12,6 +12,13 @@ enum Event {
 
 pub fn run() -> u8 {
     let mut doc = Document::<64, 256>::new();
+    if let Err(_) = to_value(&[1i16, -2, 3], &mut doc) { return 210; }
+    let signed: [i16; 3] = match from_value(&doc) { Ok(v) => v, Err(_) => return 211 };
+    if signed[1] != -2 { return 212; }
+    let short: Result<[i16; 2], Error> = from_value(&doc);
+    match short { Err(Error::Index) => {}, _ => return 213 }
+    let unsigned: Result<[u16; 3], Error> = from_value(&doc);
+    match unsigned { Err(Error::Number) => {}, _ => return 214 }
     let tuple = (Event::Closed, Event::Moved(Id(23)), Event::Opened { id: Id(42), active: true });
     if let Err(_) = to_value(&tuple, &mut doc) { return 175; }
     let decoded: Result<(Event, Event, Event), Error> = from_value(&doc);

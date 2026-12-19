@@ -21,6 +21,16 @@ pub struct SeqAccess<'a, D> { input: &'a D, at: usize }
 impl<'a, D: Deserializer> SeqAccess<'a, D> {
     pub fn size_hint(&self) -> usize { self.input.len() - self.at }
 
+    pub fn next_element_seed<S: crate::DeserializeSeed + Drop>(&mut self, seed: S)
+        -> Result<Optional<S::Value>, Error> {
+        if self.at == self.input.len() { return Ok(Optional::None); }
+        let item = match self.input.get_index(self.at) { Ok(v) => v, Err(e) => return Err(e) };
+        match seed.deserialize(&item) {
+            Ok(value) => { self.at += 1; Ok(Optional::Some(value)) }
+            Err(e) => Err(e),
+        }
+    }
+
     pub fn next_element<T: Deserialize>(&mut self) -> Result<Optional<T>, Error> {
         if self.at == self.input.len() { return Ok(Optional::None); }
         let it = match self.input.element(self.at) { Ok(v) => v, Err(e) => return Err(e) };
@@ -51,6 +61,31 @@ impl<'a, D: Deserializer> MapAccess<'a, D> {
         if !self.pending { return Err(Error::Unbalanced); }
         let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
         match V::deserialize(&pair.1) {
+            Ok(value) => {
+                self.pending = false;
+                self.at += 1;
+                Ok(value)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn next_key_seed<S: crate::DeserializeSeed + Drop>(&mut self, seed: S)
+        -> Result<Optional<S::Value>, Error> {
+        if self.pending { return Err(Error::Unbalanced); }
+        if self.at == self.input.len() { return Ok(Optional::None); }
+        let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
+        match seed.deserialize(&pair.0) {
+            Ok(key) => { self.pending = true; Ok(Optional::Some(key)) }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn next_value_seed<S: crate::DeserializeSeed + Drop>(&mut self, seed: S)
+        -> Result<S::Value, Error> {
+        if !self.pending { return Err(Error::Unbalanced); }
+        let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
+        match seed.deserialize(&pair.1) {
             Ok(value) => {
                 self.pending = false;
                 self.at += 1;

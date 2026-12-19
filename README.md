@@ -145,3 +145,5 @@ rattle build --unproved --crate-name app --output ./test-app \
 
 A successful test exits with zero. This build skips proofs. Use trusted
 local fixtures only.
+
+`DeserializeSeed` carries state into `SeqAccess::next_element_seed`, `MapAccess::next_key_seed` and `next_value_seed`. Failed conversions leave the cursor on the same item. Primitive arrays of booleans, integers and floats require exactly the destination length.

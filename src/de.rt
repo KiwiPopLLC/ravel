@@ -4,7 +4,16 @@ pub trait Deserialize {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error>;
 }
 
+pub use crate::visit::{MapAccess, SeqAccess, Visitor};
+
+/// A stateful decoder. The seed can borrow storage or carry validation policy.
+pub trait DeserializeSeed {
+    type Value;
+    fn deserialize<D: Deserializer>(self, input: &D) -> Result<Self::Value, Error>;
+}
+
 pub trait Deserializer: Drop {
+    fn is_human_readable(&self) -> bool { true }
     fn kind(&self) -> Kind;
     fn len(&self) -> usize;
     fn get<const N: usize>(&self, key: &[u8; N], len: usize) -> Result<Self, Error>;

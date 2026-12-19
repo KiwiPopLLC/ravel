@@ -184,12 +184,12 @@ pub trait Decode {
 mod number;
 mod float;
 mod data;
-mod ser;
-mod de;
+pub mod ser;
+pub mod de;
 pub use number::{number_end, Decimal};
 pub use data::{Entries, Document, Kind, ValueRef, Children};
 pub use ser::{Serialize, Serializer, Optional, to_value};
-pub use de::{IgnoredAny, Deserialize, Deserializer, from_value};
+pub use de::{DeserializeSeed, IgnoredAny, Deserialize, Deserializer, from_value};
 
 mod integers;
 mod visit;
