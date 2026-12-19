@@ -9,16 +9,16 @@ Import the traits and derive macros together. The [compiled examples](tests/deri
 ```rattle
 use ravel::{Serialize, Deserialize};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 enum State { Active, Paused }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 struct Item { id: u64, state: State }
 ```
 
 Field order determines write order. On read, fields are selected by name, unknown fields are ignored, and a required missing field or ambiguous name is an error. Unit variants use their names as strings. A single-payload variant such as `Count(3)` maps to a one-entry object like `{"Count":3}`. A named variant such as `Opened { id: Id(42), active: true }` maps to `{"Opened":{"id":42,"active":true}}`. A single-field tuple struct such as `struct Id(u32);` uses the inner value's representation. Unrecognized tags return `Error::UnknownVariant`. Encoded names may use up to 128 UTF-8 bytes.
 
-Use `record!` to define a struct with custom field mappings. Rattle Stage 0 rejects arbitrary attributes on ordinary derived fields, so these options are consumed by the enclosing macro.
+Use `record!` to define a struct with custom field mappings. The enclosing macro consumes these field attributes.
 
 ```rattle
 ravel::record! {
@@ -125,20 +125,23 @@ For the example `Record`, decoding an encoded value preserves the exact UTF-8 by
 
 A missing field yields `Error::Missing(key)`. A present field of another type yields `Error::WrongType(key)`. Inserting an existing key returns `Error::Duplicate(key)` and preserves its original value. Invalid UTF-8 carries a byte offset. Out-of-range indices, over-capacity writes and unbalanced nested lists return distinct errors.
 
+Map visitors can use `next_key()` followed by `next_value()` to choose
+a different value type for each field. A second key before its value
+returns `Error::Unbalanced`. A failed conversion leaves the cursor in
+place. Decode an unwanted validated subtree as `IgnoredAny` to skip it.
+
 ## Build and test
 
-All executable source, including the tests, is Rattle. The [crates](crates)
-file lists crate roots and their dependencies in the format read by the
-[pinned Rattle Stage 0 compiler](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle/reference/stage0).
+Use the [self-hosted Rattle compiler at 3237c1496](https://github.com/anthropics/rattle/tree/3237c1496bb7566637d2bacf51c67d8c984d4e56/rattle#building-from-source)
+on x86-64 Linux. Put its `rattle/build` directory on `PATH` and run these
+commands in Bash from the repository root.
 
-Build AnTT for that revision. Set `ANTT` to its absolute executable path
-and `X86_MODEL` to the checkout’s `x86-model` directory. Use paths without
-spaces and a fresh `WORK` directory for each build. Point `SKIPPED` and
-`UNCOMPILED` at an empty file so unsupported items fail the build.
+```bash
+manifest=crates
+mapfile -t inputs < <(sed 's/ /=/; s/ /,/g' "$manifest")
+rattle build --unproved --crate-name app --output ./test-app \
+    --library-crates core,os "${inputs[@]}" && ./test-app
+```
 
-From the repository root, invoke the compiler as
-`stage0.sh --unproved crates ./test-app`. Check that the compiler reports
-`skipped`, `uncompiled` and `stubs` are empty. Run `./test-app` on x86-64
-Linux or `qemu-x86_64 -cpu max ./test-app` on ARM Linux. A zero exit
-status means the tests passed. Stage 0 does not verify source contracts
-or borrowing. Use trusted local fixtures only.
+A successful test exits with zero. This build skips proofs. Use trusted
+local fixtures only.

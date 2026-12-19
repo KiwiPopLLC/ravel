@@ -1,5 +1,6 @@
 use ravel::{Deserialize, Serializer, Deserializer, Visitor, SeqAccess, MapAccess, Optional, Text, Document, Error, to_value};
 
+#[derive(Drop)]
 struct Total {}
 
 impl Visitor<i32> for Total {
@@ -21,6 +22,13 @@ impl Visitor<i32> for Total {
 
     fn visit_map<D: Deserializer>(&mut self, map: &mut MapAccess<'_, D>) -> Result<i32, Error> {
         let mut total = 0i32;
+        if let Ok(_) = map.next_value::<i32>() { return Err(Error::Index); }
+        if map.size_hint() > 0 {
+            match map.next_key::<Text>() { Ok(Optional::Some(_)) => {}, _ => return Err(Error::Index) }
+            if let Ok(_) = map.next_key::<Text>() { return Err(Error::Index); }
+            if let Ok(_) = map.next_value::<bool>() { return Err(Error::Index); }
+            total = match map.next_value::<i32>() { Ok(n) => n, Err(e) => return Err(e) };
+        }
         loop {
             let item: Result<Optional<(Text, i32)>, Error> = map.next_entry();
             match item {
@@ -60,6 +68,7 @@ pub fn test() -> u8 {
     if doc.complete() { return 80; }
     match doc.serialize_number(b"-12.0e+09", 9) { Ok(()) => {}, _ => return 81 }
     let number = match doc.root() { Ok(v) => v, Err(_) => return 82 };
+    if !number.is_f64() { return 201; }
     if number.len() != 9 || !number.equals(b"-12.0e+09", 9) { return 83; }
     if let Ok(_) = number.as_i64() { return 84; }
     doc.clear();

@@ -96,7 +96,7 @@ pub fn to_value<T: Serialize, const E: usize, const B: usize>(
     Ok(())
 }
 
-#[derive(Copy)]
+#[derive(Copy, Drop)]
 pub enum Optional<T> { None, Some(T) }
 impl<T: Serialize> Serialize for Optional<T> {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {

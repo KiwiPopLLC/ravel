@@ -16,6 +16,7 @@ struct Node {
     after: usize,
 }
 
+#[derive(Drop)]
 pub struct Document<const E: usize, const B: usize> {
     nodes: [Node; E],
     bytes: [u8; B],
@@ -167,6 +168,7 @@ impl<'a, const E: usize, const B: usize> ValueRef<'a, E, B> {
     }
 }
 
+#[derive(Drop)]
 pub struct Children<'a, const E: usize, const B: usize> {
     doc: &'a Document<E, B>,
     next: usize,
@@ -345,5 +347,43 @@ impl<'a, const E: usize, const B: usize> crate::Serialize for ValueRef<'a, E, B>
             i += 1;
         }
         Ok(())
+    }
+}
+
+impl<'a, const E: usize, const B: usize> ValueRef<'a, E, B> {
+    pub fn as_null(&self) -> Result<(), Error> {
+        if self.is_null() { Ok(()) } else { Err(Error::TypeMismatch) }
+    }
+
+    pub fn as_array(&self) -> Result<Children<'a, E, B>, Error> {
+        if !self.is_array() { return Err(Error::TypeMismatch); }
+        self.children()
+    }
+
+    pub fn as_object(&self) -> Result<Entries<'a, E, B>, Error> {
+        if !self.is_object() { return Err(Error::TypeMismatch); }
+        match self.children() {
+            Ok(children) => Ok(Entries { children }),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn is_f64(&self) -> bool {
+        match self.as_number() { Ok(n) => n.is_f64(), Err(_) => false }
+    }
+}
+
+/// Direct object members in source order, including repeated keys.
+#[derive(Drop)]
+pub struct Entries<'a, const E: usize, const B: usize> {
+    children: Children<'a, E, B>,
+}
+
+impl<'a, const E: usize, const B: usize> Entries<'a, E, B> {
+    pub fn has_next(&self) -> bool { self.children.has_next() }
+
+    pub fn next(&mut self) -> Result<(ValueRef<'a, E, B>, ValueRef<'a, E, B>), Error> {
+        let key = match self.children.next() { Ok(v) => v, Err(e) => return Err(e) };
+        match self.children.next() { Ok(value) => Ok((key, value)), Err(e) => Err(e) }
     }
 }

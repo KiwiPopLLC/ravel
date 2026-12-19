@@ -15,6 +15,7 @@ pub trait Visitor<T> {
     }
 }
 
+#[derive(Drop)]
 pub struct SeqAccess<'a, D> { input: &'a D, at: usize }
 
 impl<'a, D: Deserializer> SeqAccess<'a, D> {
@@ -28,12 +29,39 @@ impl<'a, D: Deserializer> SeqAccess<'a, D> {
     }
 }
 
-pub struct MapAccess<'a, D> { input: &'a D, at: usize }
+#[derive(Drop)]
+pub struct MapAccess<'a, D> { input: &'a D, at: usize, pending: bool }
 
 impl<'a, D: Deserializer> MapAccess<'a, D> {
     pub fn size_hint(&self) -> usize { self.input.len() - self.at }
 
-    pub fn next_entry<K: Deserialize, V: Deserialize>(&mut self) -> Result<Optional<(K, V)>, Error> {
+    /// A key must be followed by its value. A failed conversion leaves the
+    /// cursor in place so the visitor can retry with another type.
+    pub fn next_key<K: Deserialize>(&mut self) -> Result<Optional<K>, Error> {
+        if self.pending { return Err(Error::Unbalanced); }
+        if self.at == self.input.len() { return Ok(Optional::None); }
+        let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
+        match K::deserialize(&pair.0) {
+            Ok(key) => { self.pending = true; Ok(Optional::Some(key)) }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn next_value<V: Deserialize>(&mut self) -> Result<V, Error> {
+        if !self.pending { return Err(Error::Unbalanced); }
+        let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
+        match V::deserialize(&pair.1) {
+            Ok(value) => {
+                self.pending = false;
+                self.at += 1;
+                Ok(value)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn next_entry<K: Deserialize + Drop, V: Deserialize>(&mut self) -> Result<Optional<(K, V)>, Error> {
+        if self.pending { return Err(Error::Unbalanced); }
         if self.at == self.input.len() { return Ok(Optional::None); }
         let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
         let k = match K::deserialize(&pair.0) { Ok(v) => v, Err(e) => return Err(e) };
@@ -57,7 +85,7 @@ pub(crate) fn dispatch<D: Deserializer, T, V: Visitor<T>>(input: &D, visitor: &m
             visitor.visit_seq(&mut seq)
         }
         Kind::Object => {
-            let mut map = MapAccess { input, at: 0 };
+            let mut map = MapAccess { input, at: 0, pending: false };
             visitor.visit_map(&mut map)
         }
         Kind::End => Err(Error::Unbalanced),

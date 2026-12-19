@@ -4,7 +4,7 @@ pub trait Deserialize {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error>;
 }
 
-pub trait Deserializer {
+pub trait Deserializer: Drop {
     fn kind(&self) -> Kind;
     fn len(&self) -> usize;
     fn get<const N: usize>(&self, key: &[u8; N], len: usize) -> Result<Self, Error>;
@@ -114,5 +114,15 @@ impl<T: Deserialize, X: Deserialize> Deserialize for Result<T, X> {
             Ok(value) => Ok(Err(value)),
             Err(e) => Err(e),
         }
+    }
+}
+
+/// Discard an already validated subtree without allocating a second document.
+#[derive(Copy, Drop)]
+pub struct IgnoredAny {}
+
+impl Deserialize for IgnoredAny {
+    fn deserialize<D: Deserializer>(_input: &D) -> Result<Self, Error> {
+        Ok(IgnoredAny {})
     }
 }

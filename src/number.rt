@@ -209,3 +209,18 @@ impl crate::Deserialize for Decimal {
         Decimal::from_slice(&bytes, n)
     }
 }
+
+impl Decimal {
+    /// Exact decimal tokens are floating-point candidates when they contain
+    /// a fraction or exponent and have a finite binary64 representation.
+    pub fn is_f64(&self) -> bool {
+        let mut i = 0usize;
+        while i < self.len {
+            match self.bytes[i] {
+                b'.' | b'e' | b'E' => return match self.as_f64() { Ok(_) => true, Err(_) => false },
+                _ => i += 1,
+            }
+        }
+        false
+    }
+}

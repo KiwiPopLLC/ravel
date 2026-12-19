@@ -2,6 +2,7 @@
 mod record;
 pub use record::Record;
 
+#[derive(Drop)]
 pub enum Error {
     TypeMismatch,
     UnknownVariant,
@@ -127,6 +128,7 @@ pub enum Value { String(Text), Integer(i32), List(List) }
 #[derive(Copy)]
 pub enum Field { Empty, Named(Text, Value) }
 
+#[derive(Drop)]
 pub struct Object {
     fields: [Field; 8],
     len: usize,
@@ -185,9 +187,9 @@ mod data;
 mod ser;
 mod de;
 pub use number::{number_end, Decimal};
-pub use data::{Document, Kind, ValueRef, Children};
+pub use data::{Entries, Document, Kind, ValueRef, Children};
 pub use ser::{Serialize, Serializer, Optional, to_value};
-pub use de::{Deserialize, Deserializer, from_value};
+pub use de::{IgnoredAny, Deserialize, Deserializer, from_value};
 
 mod integers;
 mod visit;

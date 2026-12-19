@@ -3,6 +3,7 @@
 use super::{Big, Format};
 use crate::{Decimal, Error};
 
+#[derive(Drop)]
 struct Digits { data: [u8; 20], len: usize, order: i32 }
 
 impl Digits {

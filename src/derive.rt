@@ -177,6 +177,7 @@ macro_rules! record {
     ($vis:vis struct $name:ident {
         $($(#[ravel($($option:tt)*)])? $fv:vis $field:ident: $ty:ty),* $(,)?
     }) => {
+        #[derive(Drop)]
         $vis struct $name { $($fv $field: $ty,)* }
         $crate::record!(@serialize $name $(($field) [$($($option)*)?])*);
         $crate::record!(@deserialize $name $(($field: $ty) [$($($option)*)?])*);
@@ -193,7 +194,7 @@ macro_rules! record {
     };
 
     (@deserialize $name:ident $(<$($param:ident),+>)? $(($field:ident: $ty:ty) [$($option:tt)*])*) => {
-        impl $(<$($param: $crate::Deserialize),+>)? $crate::Deserialize for $name $(<$($param),+>)? {
+        impl $(<$($param: $crate::Deserialize + Drop),+>)? $crate::Deserialize for $name $(<$($param),+>)? {
             fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
                 match input.kind() { $crate::Kind::Object => {}, _ => return Err($crate::Error::TypeMismatch) }
                 Ok($name {

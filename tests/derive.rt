@@ -1,6 +1,6 @@
 use ravel::{Document, Serialize, Deserialize, to_value, from_value};
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 pub struct App {
     pub active: bool,
     number: i32,
@@ -39,13 +39,13 @@ fn custom() -> u8 {
     variants()
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 enum State { Active, Paused }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 enum Event { Count(u32), Flag(bool) }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Drop)]
 struct Envelope<T> { event: T, state: State }
 
 fn variants() -> u8 {
