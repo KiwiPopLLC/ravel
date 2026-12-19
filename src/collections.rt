@@ -1,23 +1,23 @@
 //! Variable-length typed collections with caller-selected upper bounds.
-use crate::{Optional, Text, Error, Serialize, Serializer, Deserialize, Deserializer, Kind};
+use crate::{SerializerExt, DeserializerExt, Optional, Text, Error, Serialize, Serializer, Deserialize, Deserializer, Kind};
 
-#[derive(Copy)]
+#[derive(Clone, Copy, Drop)]
 pub struct Sequence<T, const N: usize> {
     values: [Optional<T>; N],
     len: usize,
 }
 
-impl<T: core::Copy, const N: usize> Sequence<T, N> {
+impl<T: core::marker::Copy, const N: usize> Sequence<T, N> {
     pub fn new() -> Self { Sequence { values: [Optional::None; N], len: 0 } }
     pub fn len(&self) -> usize { self.len }
     pub fn push(&mut self, item: T) -> Result<(), Error> {
-        if self.len == N { return Err(Error::Capacity); }
+        if self.len >= N { return Err(Error::Capacity); }
         self.values[self.len] = Optional::Some(item);
         self.len += 1;
         Ok(())
     }
     pub fn get(&self, index: usize) -> Result<&T, Error> {
-        if index >= self.len { return Err(Error::Index); }
+        if index >= self.len || index >= N { return Err(Error::Index); }
         match &self.values[index] {
             Optional::Some(x) => Ok(x),
             Optional::None => Err(Error::Index),
@@ -25,7 +25,7 @@ impl<T: core::Copy, const N: usize> Sequence<T, N> {
     }
 }
 
-impl<T: Serialize + core::Copy, const N: usize> Serialize for Sequence<T, N> {
+impl<T: Serialize + core::marker::Copy, const N: usize> Serialize for Sequence<T, N> {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
         if let Err(e) = s.serialize_seq() { return Err(e); }
         let mut i = 0usize;
@@ -38,7 +38,7 @@ impl<T: Serialize + core::Copy, const N: usize> Serialize for Sequence<T, N> {
     }
 }
 
-impl<T: Deserialize + core::Copy, const N: usize> Deserialize for Sequence<T, N> {
+impl<T: Deserialize + core::marker::Copy, const N: usize> Deserialize for Sequence<T, N> {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
         match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
         if input.len() > N { return Err(Error::Capacity); }
@@ -65,12 +65,12 @@ impl<const N: usize> Deserialize for [u8; N] {
     }
 }
 
-#[derive(Copy)]
+#[derive(Clone, Copy, Drop)]
 pub struct Map<T, const N: usize> {
     entries: Sequence<(Text, T), N>,
 }
 
-impl<T: core::Copy, const N: usize> Map<T, N> {
+impl<T: core::marker::Copy, const N: usize> Map<T, N> {
     pub fn new() -> Self { Map { entries: Sequence::new() } }
     pub fn len(&self) -> usize { self.entries.len() }
 
@@ -90,7 +90,7 @@ impl<T: core::Copy, const N: usize> Map<T, N> {
     }
 }
 
-impl<T: Serialize + core::Copy, const N: usize> Serialize for Map<T, N> {
+impl<T: Serialize + core::marker::Copy, const N: usize> Serialize for Map<T, N> {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
         if let Err(e) = s.serialize_map() { return Err(e); }
         let mut i = 0usize;
@@ -104,7 +104,7 @@ impl<T: Serialize + core::Copy, const N: usize> Serialize for Map<T, N> {
     }
 }
 
-impl<T: Deserialize + core::Copy, const N: usize> Deserialize for Map<T, N> {
+impl<T: Deserialize + core::marker::Copy, const N: usize> Deserialize for Map<T, N> {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
         match input.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
         if input.len() > N { return Err(Error::Capacity); }

@@ -2,6 +2,7 @@
 //! Other schemas implement Encode and Decode independently.
 use crate::{Decode, Encode, Error, List, Object, Text, Value};
 
+#[derive(Drop)]
 pub struct Record {
     pub name: Text,
     pub count: i32,

@@ -1,5 +1,5 @@
 //! Heterogeneous tuples have a fixed length, including one-element tuples.
-use crate::{Error, Kind, Serialize, Serializer, Deserialize, Deserializer};
+use crate::{SerializerExt, DeserializerExt, Error, Kind, Serialize, Serializer, Deserialize, Deserializer};
 
 macro_rules! tuple {
     ($len:literal; $($ty:ident $index:tt),+) => {

@@ -1,3 +1,4 @@
+#![dialect(Rust)]
 //! Convert a validated decimal to a rational, then round once at the
 //! requested binary precision. The f32 path never narrows a rounded f64.
 use super::{Big, Format};

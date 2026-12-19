@@ -26,7 +26,7 @@ macro_rules! Serialize {
                     $($name::$variant(payload) => {
                         let tag = $crate::record!(@bytes core::stringify!($variant));
                         if let Err(e) = out.serialize_str(&tag.0, tag.1) { return Err(e); }
-                        if let Err(e) = out.serialize_element(payload) { return Err(e); }
+                        if let Err(e) = $crate::SerializerExt::serialize_element(out, payload) { return Err(e); }
                     },)+
                 }
                 out.end()
@@ -36,7 +36,7 @@ macro_rules! Serialize {
     derive() ($vis:vis struct $name:ident ($fv:vis $ty:ty);) => {
         impl $crate::Serialize for $name {
             fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
-                out.serialize_element(&self.0)
+                $crate::SerializerExt::serialize_element(out, &self.0)
             }
         }
     };
@@ -137,7 +137,7 @@ macro_rules! record {
             let tag = $crate::record!(@bytes core::stringify!($variant));
             if let Err(e) = $out.serialize_map() { return Err(e); }
             if let Err(e) = $out.serialize_str(&tag.0, tag.1) { return Err(e); }
-            if let Err(e) = $out.serialize_element(value) { return Err(e); }
+            if let Err(e) = $crate::SerializerExt::serialize_element($out, value) { return Err(e); }
             return $out.end();
         }
     };
@@ -150,7 +150,7 @@ macro_rules! record {
             $(
                 let key = $crate::record!(@bytes core::stringify!($field));
                 if let Err(e) = $out.serialize_str(&key.0, key.1) { return Err(e); }
-                if let Err(e) = $out.serialize_element($field) { return Err(e); }
+                if let Err(e) = $crate::SerializerExt::serialize_element($out, $field) { return Err(e); }
             )*
             if let Err(e) = $out.end() { return Err(e); }
             return $out.end();
@@ -214,7 +214,7 @@ macro_rules! record {
     (@emit $out:ident, $owner:ident, $field:ident, $name:expr) => {{
         let key = $crate::record!(@bytes $name);
         if let Err(e) = $out.serialize_str(&key.0, key.1) { return Err(e); }
-        if let Err(e) = $out.serialize_element(&$owner.$field) { return Err(e); }
+        if let Err(e) = $crate::SerializerExt::serialize_element($out, &$owner.$field) { return Err(e); }
     }};
 
     (@read $input:ident, $field:ident: $ty:ty; skip = $init:expr) => { $init };

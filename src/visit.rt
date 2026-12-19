@@ -1,6 +1,6 @@
 //! A visitor chooses which shapes it accepts. Compound callbacks receive
 //! a cursor and may decode each member with a different target type.
-use crate::{Error, Deserialize, Deserializer, Kind, Optional};
+use crate::{DeserializerExt, Error, Deserialize, Deserializer, Kind, Optional};
 
 pub trait Visitor<T> {
     fn visit_unit(&mut self) -> Result<T, Error> { Err(Error::TypeMismatch) }
@@ -15,26 +15,34 @@ pub trait Visitor<T> {
     }
 }
 
+#[derive(Drop)]
 pub struct SeqAccess<'a, D> { input: &'a D, at: usize }
 
 impl<'a, D: Deserializer> SeqAccess<'a, D> {
-    pub fn size_hint(&self) -> usize { self.input.len() - self.at }
+    pub fn size_hint(&self) -> usize {
+        let len = self.input.len();
+        if self.at < len { len - self.at } else { 0 }
+    }
 
     pub fn next_element<T: Deserialize>(&mut self) -> Result<Optional<T>, Error> {
-        if self.at == self.input.len() { return Ok(Optional::None); }
+        if self.at >= self.input.len() { return Ok(Optional::None); }
         let it = match self.input.element(self.at) { Ok(v) => v, Err(e) => return Err(e) };
         self.at += 1;
         Ok(Optional::Some(it))
     }
 }
 
+#[derive(Drop)]
 pub struct MapAccess<'a, D> { input: &'a D, at: usize }
 
 impl<'a, D: Deserializer> MapAccess<'a, D> {
-    pub fn size_hint(&self) -> usize { self.input.len() - self.at }
+    pub fn size_hint(&self) -> usize {
+        let len = self.input.len();
+        if self.at < len { len - self.at } else { 0 }
+    }
 
     pub fn next_entry<K: Deserialize, V: Deserialize>(&mut self) -> Result<Optional<(K, V)>, Error> {
-        if self.at == self.input.len() { return Ok(Optional::None); }
+        if self.at >= self.input.len() { return Ok(Optional::None); }
         let pair = match self.input.get_entry(self.at) { Ok(v) => v, Err(e) => return Err(e) };
         let k = match K::deserialize(&pair.0) { Ok(v) => v, Err(e) => return Err(e) };
         let v = match V::deserialize(&pair.1) { Ok(v) => v, Err(e) => return Err(e) };
@@ -43,7 +51,7 @@ impl<'a, D: Deserializer> MapAccess<'a, D> {
     }
 }
 
-pub(crate) fn dispatch<D: Deserializer, T, V: Visitor<T>>(input: &D, visitor: &mut V) -> Result<T, Error> {
+pub(crate) fn dispatch<'a, D: Deserializer + 'a, T, V: Visitor<T>>(input: &'a D, visitor: &mut V) -> Result<T, Error> {
     match input.kind() {
         Kind::Null => visitor.visit_unit(),
         Kind::Bool => match input.as_bool() {

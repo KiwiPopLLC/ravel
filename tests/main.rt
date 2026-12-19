@@ -1,3 +1,4 @@
+#![dialect(Rust)]
 mod floats;
 mod wide;
 mod shapes;

@@ -56,6 +56,16 @@ pub trait Serializer {
         self.serialize_number(&buf, n)
     }
 
+    fn serialize_unit_variant<const N: usize>(&mut self, variant: &[u8; N]) -> Result<(), Error> {
+        self.serialize_str(variant, N)
+    }
+
+    fn serialize_struct(&mut self) -> Result<(), Error> { self.serialize_map() }
+    fn serialize_tuple(&mut self) -> Result<(), Error> { self.serialize_seq() }
+}
+
+/// Separate generic helpers keep the proof dependencies between traits acyclic.
+pub trait SerializerExt: Serializer {
     fn serialize_field<const N: usize, T: Serialize>(&mut self, key: &[u8; N], value: &T) -> Result<(), Error> {
         if let Err(e) = self.serialize_str(key, N) { return Err(e); }
         value.serialize(self)
@@ -65,10 +75,6 @@ pub trait Serializer {
         value.serialize(self)
     }
 
-    fn serialize_unit_variant<const N: usize>(&mut self, variant: &[u8; N]) -> Result<(), Error> {
-        self.serialize_str(variant, N)
-    }
-
     fn serialize_newtype_variant<const N: usize, T: Serialize>(
         &mut self, variant: &[u8; N], value: &T,
     ) -> Result<(), Error> {
@@ -76,10 +82,9 @@ pub trait Serializer {
         if let Err(e) = self.serialize_field(variant, value) { return Err(e); }
         self.end()
     }
-
-    fn serialize_struct(&mut self) -> Result<(), Error> { self.serialize_map() }
-    fn serialize_tuple(&mut self) -> Result<(), Error> { self.serialize_seq() }
 }
+
+impl<S: Serializer> SerializerExt for S {}
 
 pub fn to_value<T: Serialize, const E: usize, const B: usize>(
     value: &T, output: &mut Document<E, B>,
@@ -96,7 +101,8 @@ pub fn to_value<T: Serialize, const E: usize, const B: usize>(
     Ok(())
 }
 
-#[derive(Copy)]
+#[derive(Clone, Copy)]
+#[derive(Drop)]
 pub enum Optional<T> { None, Some(T) }
 impl<T: Serialize> Serialize for Optional<T> {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
