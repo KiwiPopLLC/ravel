@@ -193,7 +193,7 @@ pub use de::{DeserializeSeed, IgnoredAny, Deserialize, Deserializer, from_value}
 
 mod integers;
 mod visit;
-pub use visit::{Visitor, SeqAccess, MapAccess};
+pub use visit::{EnumAccess, VariantAccess, Visitor, SeqAccess, MapAccess};
 mod collections;
 pub use collections::{Sequence, Map};
 mod derive;

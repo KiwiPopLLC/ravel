@@ -192,3 +192,15 @@ Derived named structs and `record!` also read arrays in declaration
 order. Skipped fields consume no element. Only explicit defaults allow
 omitting trailing elements, even for optional fields. Extra elements
 return `Error::Index`. See [record tests](tests/derive.rt).
+
+### Enum visitors
+
+`Deserializer::deserialize_enum` passes a bare string or a one-entry
+object to `Visitor::visit_enum`. Consume `EnumAccess` with `variant` or
+`variant_seed` to decode the tag. The returned `VariantAccess` exposes
+`unit_variant`, `newtype_variant`, `newtype_variant_seed`, `tuple_variant`
+and `struct_variant`. A bare string can only represent a unit. Tuple
+payloads must have the requested length. Struct payloads accept a map
+or sequence. These are concrete access types over a Ravel deserializer
+and omit Serde's static field and variant name lists. See the
+[custom visitor](tests/access.rt).

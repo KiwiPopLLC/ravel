@@ -5,7 +5,7 @@ pub trait Deserialize {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error>;
 }
 
-pub use crate::visit::{MapAccess, SeqAccess, Visitor};
+pub use crate::visit::{EnumAccess, VariantAccess, MapAccess, SeqAccess, Visitor};
 
 /// A stateful decoder. The seed can borrow storage or carry validation policy.
 pub trait DeserializeSeed {
@@ -76,6 +76,14 @@ pub trait Deserializer: Drop {
 
     fn deserialize_unit_struct<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
         match self.kind() { Kind::Null => self.deserialize_any(visitor), _ => Err(Error::TypeMismatch) }
+    }
+
+    fn deserialize_identifier<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        self.deserialize_str(visitor)
+    }
+
+    fn deserialize_enum<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        crate::visit::tagged(self, visitor)
     }
 
     fn deserialize_seq<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {

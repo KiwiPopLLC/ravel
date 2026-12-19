@@ -51,6 +51,8 @@ impl Visitor<i32> for Total {
 }
 
 pub fn test() -> u8 {
+    let code = tagged();
+    if code != 0 { return code; }
     let typed = callbacks();
     if typed != 0 { return typed; }
     let mut doc = Document::<8, 32>::new();
@@ -180,4 +182,55 @@ fn callbacks() -> u8 {
     match float.deserialize_any(&mut visitor) { Ok(6) => {}, _ => return 141 }
     match wide.deserialize_any(&mut visitor) { Ok(8) => {}, _ => return 142 }
     match flag.deserialize_any(&mut visitor) { Err(Error::TypeMismatch) => 0, _ => 143 }
+}
+
+#[derive(ravel::Serialize, ravel::Deserialize, Drop)]
+enum Tag { Empty, Count, Pair, Named }
+
+#[derive(Drop)]
+struct DecodeTag {}
+impl ravel::DeserializeSeed for DecodeTag {
+    type Value = Tag;
+    fn deserialize<D: Deserializer>(self, input: &D) -> Result<Tag, Error> {
+        Tag::deserialize(input)
+    }
+}
+
+#[derive(Drop)]
+struct Evaluate { seeded: bool }
+
+impl Visitor<i32> for Evaluate {
+    fn visit_enum<D: Deserializer>(&mut self, data: ravel::de::EnumAccess<'_, D>) -> Result<i32, Error> {
+        let parsed = if self.seeded { data.variant_seed(DecodeTag {}) } else { data.variant::<Tag>() };
+        let (tag, body) = match parsed { Ok(pair) => pair, Err(e) => return Err(e) };
+        match tag {
+            Tag::Empty => match body.unit_variant() { Ok(()) => Ok(0), Err(e) => Err(e) },
+            Tag::Count => if self.seeded { body.newtype_variant_seed(Scale { factor: 2 }) }
+                else { body.newtype_variant::<i32>() },
+            Tag::Pair => body.tuple_variant(2, &mut Total {}),
+            Tag::Named => body.struct_variant(&mut Total {}),
+        }
+    }
+}
+
+#[derive(ravel::Serialize, Drop)]
+enum Operation { Empty, Count(i32), Pair(i32, i32), Named { a: i32, b: i32 } }
+
+fn evaluate<T: ravel::Serialize>(value: &T, seeded: bool) -> Result<i32, Error> {
+    let mut doc = Document::<16, 64>::new();
+    if let Err(e) = to_value(value, &mut doc) { return Err(e); }
+    let root = match doc.root() { Ok(v) => v, Err(e) => return Err(e) };
+    root.deserialize_enum(&mut Evaluate { seeded })
+}
+
+fn tagged() -> u8 {
+    match evaluate(&Operation::Empty, false) { Ok(0) => {}, _ => return 201 }
+    match evaluate(&Operation::Empty, true) { Ok(0) => {}, _ => return 202 }
+    match evaluate(&Operation::Count(7), true) { Ok(14) => {}, _ => return 203 }
+    match evaluate(&Operation::Count(7), false) { Ok(7) => {}, _ => return 204 }
+    match evaluate(&Operation::Pair(3, 7), true) { Ok(10) => {}, _ => return 205 }
+    match evaluate(&Operation::Named { a: 1, b: 2 }, false) { Ok(3) => {}, _ => return 206 }
+    match evaluate(&Tag::Count, false) { Err(Error::TypeMismatch) => {}, _ => return 207 }
+    match evaluate(&false, true) { Err(Error::TypeMismatch) => {}, _ => return 208 }
+    0
 }
