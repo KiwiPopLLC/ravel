@@ -6,6 +6,7 @@ pub use record::Record;
 pub enum Error {
     TypeMismatch,
     UnknownVariant,
+    UnknownField(Text),
     Number,
     Trailing,
     MissingKey,

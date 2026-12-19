@@ -8,6 +8,7 @@ pub struct App {
 
 
 pub fn test() -> u8 {
+    let rc = containers(); if rc != 0 { return rc; }
     let bare = untagged();
     if bare != 0 { return bare; }
     let dir = directional();
@@ -181,4 +182,39 @@ fn untagged() -> u8 {
     if let Err(_) = to_value(&true, &mut doc) { return 236; }
     let bad: Result<Input, ravel::Error> = from_value(&doc);
     match bad { Err(ravel::Error::UnknownVariant) => 0, _ => 237 }
+}
+
+ravel::record! {
+    #[ravel(transparent)]
+    pub struct Identifier { pub value: u8 }
+}
+ravel::record! {
+    #[ravel(deny_unknown_fields)]
+    struct Checked {
+        #[ravel(rename = "key", alias = "id")]
+        id: Identifier,
+        #[ravel(default = true)]
+        enabled: bool,
+    }
+}
+#[derive(Serialize, Drop)]
+struct Old { id: u8 }
+#[derive(Serialize, Drop)]
+struct Extra { id: u8, extra: bool }
+
+fn containers() -> u8 {
+    let mut doc = Document::<8, 64>::new();
+    if let Err(_) = to_value(&Old { id: 12 }, &mut doc) { return 190; }
+    let c: Checked = match from_value(&doc) { Ok(c) => c, _ => return 191 };
+    if c.id.value != 12 || !c.enabled { return 192; }
+    if let Err(_) = to_value(&c, &mut doc) { return 193; }
+    if let Err(_) = from_value::<Checked, 8, 64>(&doc) { return 194; }
+    if let Err(_) = to_value(&Extra { id: 1, extra: true }, &mut doc) { return 195; }
+    match from_value::<Checked, 8, 64>(&doc) {
+        Err(ravel::Error::UnknownField(k)) => {
+            let expected = match ravel::Text::from_bytes(b"extra", 5) { Ok(t) => t, _ => return 196 };
+            if k.same(&expected) { 0 } else { 197 }
+        }
+        _ => 198,
+    }
 }

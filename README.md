@@ -274,3 +274,16 @@ newtypes and tuples, numeric tags and per-variant options are unsupported.
 Object field order is immaterial. Duplicate tags and conflicting schema
 keys return errors at runtime. Missing newtype content uses the wrapped
 type's missing-field policy. See [shape tests](tests/shapes.rt).
+
+### Record containers
+
+In `ravel::record!`, put `#[ravel(deny_unknown_fields)]` before a
+named struct to reject unrecognized object keys with
+`Error::UnknownField(Text)`. Renames and aliases count as recognized names.
+Skipped input fields do not. Positional input keeps the usual length checks.
+Use this option on closed records without flattened maps. Ordinary records
+still ignore extra keys.
+
+Use `#[ravel(transparent)]` on a named struct with one plain field to
+delegate serialization and deserialization directly to its field type.
+See [the examples](tests/derive.rt).

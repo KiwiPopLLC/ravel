@@ -257,3 +257,20 @@ impl<T: Deserialize> Deserialize for core::Option<T> {
         }
     }
 }
+
+/// Check named inputs before deriving field values. Use the same names
+/// and aliases as flattened records so skipped fields stay unclaimed.
+pub fn check_fields<T: Deserialize, D: Deserializer>(input: &D) -> Result<(), Error> {
+    let mut i = 0usize;
+    while i < input.len() {
+        let (key, _) = match input.get_entry(i) { Ok(pair) => pair, Err(e) => return Err(e) };
+        let text = match key.as_str() { Ok(v) => v, Err(e) => return Err(e) };
+        match T::claims_field(&text) {
+            Ok(true) => {},
+            Ok(false) => return Err(Error::UnknownField(text)),
+            Err(e) => return Err(e),
+        }
+        i += 1;
+    }
+    Ok(())
+}

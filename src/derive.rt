@@ -32,7 +32,7 @@ macro_rules! Serialize {
 #[macro_export]
 macro_rules! Deserialize {
     derive() ($vis:vis struct $name:ident $(<$($param:ident),+>)? { $($fv:vis $field:ident: $ty:ty),* $(,)? }) => {
-        $crate::record!(@deserialize $name $(<$($param),+>)? $(($field: $ty) [])*);
+        $crate::record!(@deserialize [] $name $(<$($param),+>)? $(($field: $ty) [])*);
     };
     derive() ($vis:vis struct $name:ident ($fv:vis $ty:ty);) => {
         impl $crate::Deserialize for $name {
@@ -463,13 +463,36 @@ macro_rules! record {
         return Ok($name::$variant { $($field: $crate::record!(@read body, $field: $ty;),)* });
     }};
 
-    ($vis:vis struct $name:ident {
+    (#[ravel(transparent)] $vis:vis struct $name:ident { $fv:vis $field:ident: $ty:ty $(,)? }) => {
+        #[derive(Drop)]
+        $vis struct $name { $fv $field: $ty }
+        impl $crate::Serialize for $name {
+            fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
+                <$ty as $crate::Serialize>::serialize(&self.$field, out)
+            }
+        }
+        impl $crate::Deserialize for $name {
+            fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
+                match <$ty as $crate::Deserialize>::deserialize(input) {
+                    Ok(v) => Ok($name { $field: v }), Err(e) => Err(e),
+                }
+            }
+        }
+    };
+
+    (#[ravel(deny_unknown_fields)] $vis:vis struct $name:ident { $($body:tt)* }) => {
+        $crate::record!(@named [strict] $vis struct $name { $($body)* });
+    };
+    ($vis:vis struct $name:ident { $($body:tt)* }) => {
+        $crate::record!(@named [] $vis struct $name { $($body)* });
+    };
+    (@named [$($mode:ident)?] $vis:vis struct $name:ident {
         $($(#[ravel($($option:tt)*)])? $fv:vis $field:ident: $ty:ty),* $(,)?
     }) => {
         #[derive(Drop)]
         $vis struct $name { $($fv $field: $ty,)* }
         $crate::record!(@serialize $name $(($field) [$($($option)*)?])*);
-        $crate::record!(@deserialize $name $(($field: $ty) [$($($option)*)?])*);
+        $crate::record!(@deserialize [$($mode)?] $name $(($field: $ty) [$($($option)*)?])*);
     };
 
     (@serialize $name:ident $(<$($param:ident),+>)? $(($field:ident) [$($option:tt)*])*) => {
@@ -486,7 +509,10 @@ macro_rules! record {
         }
     };
 
-    (@deserialize $name:ident $(<$($param:ident),+>)? $(($field:ident: $ty:ty) [$($option:tt)*])*) => {
+    (@check_fields strict, $input:ident, $d:ident) => {{
+        if let Err(e) = $crate::de::check_fields::<Self, $d>($input) { return Err(e); }
+    }};
+    (@deserialize [$($mode:ident)?] $name:ident $(<$($param:ident),+>)? $(($field:ident: $ty:ty) [$($option:tt)*])*) => {
         impl $(<$($param: $crate::Deserialize + Drop),+>)? $crate::Deserialize for $name $(<$($param),+>)? {
             fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
                 match input.kind() {
@@ -502,6 +528,7 @@ macro_rules! record {
                     }
                     _ => return Err($crate::Error::TypeMismatch),
                 }
+                $($crate::record!(@check_fields $mode, input, D);)?
                 <Self as $crate::Deserialize>::deserialize_flat::<D, Self>(input)
             }
 
