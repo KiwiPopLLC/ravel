@@ -203,3 +203,12 @@ impl<T: Serialize, X: Serialize> Serialize for Result<T, X> {
         }
     }
 }
+
+impl<T: Serialize> Serialize for core::Option<T> {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        match self {
+            core::Option::Some(it) => s.serialize_some(it),
+            core::Option::None => s.serialize_none(),
+        }
+    }
+}

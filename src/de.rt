@@ -1,6 +1,7 @@
 use crate::{Document, Error, Text, Kind, Optional};
 
 pub trait Deserialize {
+    fn missing_field() -> Result<Self, Error> { Err(Error::MissingKey) }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error>;
 }
 
@@ -82,6 +83,7 @@ pub fn from_value<T: Deserialize, const E: usize, const B: usize>(
 }
 
 impl<T: Deserialize> Deserialize for Optional<T> {
+    fn missing_field() -> Result<Self, Error> { Ok(Optional::None) }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
         if let Kind::Null = input.kind() { return Ok(Optional::None); }
         match T::deserialize(input) {
@@ -133,5 +135,16 @@ pub struct IgnoredAny {}
 impl Deserialize for IgnoredAny {
     fn deserialize<D: Deserializer>(_input: &D) -> Result<Self, Error> {
         Ok(IgnoredAny {})
+    }
+}
+
+impl<T: Deserialize> Deserialize for core::Option<T> {
+    fn missing_field() -> Result<Self, Error> { Ok(core::Option::None) }
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        if let Kind::Null = input.kind() { return Ok(core::Option::None); }
+        match T::deserialize(input) {
+            Ok(it) => Ok(core::Option::Some(it)),
+            Err(e) => Err(e),
+        }
     }
 }

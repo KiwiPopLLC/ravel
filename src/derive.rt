@@ -232,7 +232,15 @@ macro_rules! record {
                 Ok(value) => value,
                 Err(e) => return Err(e),
             }
-            $(Err($crate::Error::MissingKey) => $init,)?
+            Err($crate::Error::MissingKey) => $crate::record!(@missing $ty $(, $init)?),
+            Err(e) => return Err(e),
+        }
+    }};
+
+    (@missing $ty:ty, $init:expr) => { $init };
+    (@missing $ty:ty) => {{
+        match <$ty as $crate::Deserialize>::missing_field() {
+            Ok(v) => v,
             Err(e) => return Err(e),
         }
     }};

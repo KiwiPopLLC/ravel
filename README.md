@@ -151,3 +151,5 @@ local fixtures only.
 `Document::sort_all_objects()` stably sorts each object's keys in UTF-8 byte order. It uses constant extra storage and quadratic time for wide objects. It preserves array order, repeated keys and number spellings. An incomplete document returns `Error::Unbalanced`.
 
 `Serializer::serialize_entry` dispatches through `serialize_key` followed by `serialize_value`. Formats can specialize key encoding independently of value encoding.
+
+Both `core::Option<T>` and `ravel::Optional<T>` map missing fields and null values to `None` in derived records. Explicit defaults take precedence on missing fields. Present values of the wrong type remain errors. Custom types may override `Deserialize::missing_field`.
