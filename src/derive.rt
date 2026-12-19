@@ -78,11 +78,21 @@ macro_rules! record {
         $($(#[ravel(rename = $wire:literal)])? $(#[ravel(alias = $alias:literal)])*
           $(#[ravel(rename_all = $local:tt)])? $variant:ident $(($($payload:ty),+ $(,)?))?
           $({ $( $(#[ravel(rename = $key:literal)])? $(#[ravel(alias = $old:literal)])*
+                 $(#[ravel(skip = $skip:expr)])?
+                 $(#[ravel(skip_deserializing = $local_value:expr)])?
+                 $(#[ravel(skip_serializing $($tail:tt)*)])?
+                 $(#[ravel(skip_serializing_if = $predicate:ident $(, default = $otherwise:expr)?)])?
+                 $(#[ravel(default = $default:expr)])?
                  $field:ident: $ty:ty),* $(,)? })?),+ $(,)?
     }) => {
         $crate::record!($($action)* $name {
             $([$rule [$($wire)?] [$($alias)*]] [$fields $($local)?] $variant
-              $(($($payload),+))? $({ $([[$($key)?] [$($old)*]] $field: $ty),* })?,)+
+              $(($($payload),+))? $({ $([[$($key)?] [$($old)*] [
+                  $(skip = $skip)? $(skip_deserializing = $local_value)?
+                  $(skip_serializing $($tail)*)?
+                  $(skip_serializing_if = $predicate $(, default = $otherwise)?)?
+                  $(default = $default)?
+              ]] $field: $ty),* })?,)+
         });
     };
     (@define $vis:vis enum $tag:tt $content:tt $name:ident { $($body:tt)* }) => {
@@ -198,8 +208,7 @@ macro_rules! record {
                 let key = $crate::record!(@field_key $fields $key $field);
                 $crate::record!(@distinct $tag_key, key);
                 $crate::record!(@check_aliases $tag_key, $key);
-                if let Err(e) = $out.serialize_str(&key.0, key.1) { return Err(e); }
-                if let Err(e) = $out.serialize_element($field) { return Err(e); }
+                $crate::record!(@emit_field $key $out, key, $field);
             )*)?
             return Ok(());
         }
@@ -212,11 +221,7 @@ macro_rules! record {
         )*)?
         if let $crate::Kind::Array = $input.kind() {
             let mut index = 1usize;
-            let value = $name::$variant $({ $($field: {
-                let item = match $input.element::<$ty>(index) { Ok(v) => v, Err(e) => return Err(e) };
-                index += 1;
-                item
-            },)* })?;
+            let value = $name::$variant $({ $($field: $crate::record!(@enum_pos $key $input, index, $ty),)* })?;
             if index != $input.len() { return Err($crate::Error::Index); }
             return Ok(value);
         }
@@ -338,8 +343,7 @@ macro_rules! record {
             if let Err(e) = $out.serialize_struct() { return Err(e); }
             $(
                 let k = $crate::record!(@field_key $fields $key $field);
-                if let Err(e) = $out.serialize_str(&k.0, k.1) { return Err(e); }
-                if let Err(e) = $out.serialize_element($field) { return Err(e); }
+                $crate::record!(@emit_field $key $out, k, $field);
             )*
             if let Err(e) = $out.end() { return Err(e); }
             return $out.end();
@@ -410,21 +414,16 @@ macro_rules! record {
             if let Err(e) = $out.serialize_struct() { return Err(e); }
             $(
                 let key = $crate::record!(@field_key $fields $key $field);
-                if let Err(e) = $out.serialize_str(&key.0, key.1) { return Err(e); }
-                if let Err(e) = $out.serialize_element($field) { return Err(e); }
+                $crate::record!(@emit_field $key $out, key, $field);
             )*
             return $out.end();
         }
     };
     (@bare_read $fields:tt $input:ident, $name:ident, $variant:ident { $($key:tt $field:ident: $ty:ty),* }) => {
         if let $crate::Kind::Object = $input.kind() {
-            if let ($(Ok($field),)*) = ($({
-                match $crate::record!(@field_find $fields $key $input, $field) {
-                    Ok(item) => <$ty as $crate::Deserialize>::deserialize(&item),
-                    Err($crate::Error::MissingKey) => <$ty as $crate::Deserialize>::missing_field(),
-                    Err(e) => Err(e),
-                }
-            },)*) {
+            if let ($(Ok($field),)*) = ($(
+                $crate::record!(@field_result $fields $key $input, $field: $ty),
+            )*) {
                 return Ok($name::$variant { $($field,)* });
             }
         }
@@ -500,8 +499,7 @@ macro_rules! record {
             if let Err(e) = $out.serialize_struct_variant(&tag.0, tag.1) { return Err(e); }
             $(
                 let key = $crate::record!(@field_key $fields $key $field);
-                if let Err(e) = $out.serialize_str(&key.0, key.1) { return Err(e); }
-                if let Err(e) = $out.serialize_element($field) { return Err(e); }
+                $crate::record!(@emit_field $key $out, key, $field);
             )*
             return $out.end_variant();
         }
@@ -529,11 +527,7 @@ macro_rules! record {
             $crate::Kind::Object => {},
             $crate::Kind::Array => {
                 let mut index = 0usize;
-                let value = $name::$variant { $($field: {
-                    let item = match body.element::<$ty>(index) { Ok(v) => v, Err(e) => return Err(e) };
-                    index += 1;
-                    item
-                },)* };
+                let value = $name::$variant { $($field: $crate::record!(@enum_pos $key body, index, $ty),)* };
                 if index != body.len() { return Err($crate::Error::Index); }
                 return Ok(value);
             }
@@ -576,16 +570,59 @@ macro_rules! record {
     (@rule "camelCase") => { $crate::case::Rule::Camel };
     (@rule "kebab-case") => { $crate::case::Rule::Kebab };
     (@rule "SCREAMING-KEBAB-CASE") => { $crate::case::Rule::ScreamingKebab };
-    (@field_value $fields:tt [$key:tt [$($old:literal)*]] $input:ident, $field:ident: $ty:ty) => {
-        $crate::record!(@lookup $input, $ty, $crate::record!(@enum_field $fields $key $field), [$($old),*])
+    // Named variant fields share the same policy across tag styles.
+    // Keep both the key and value out of the serializer on a skip.
+    (@emit_field [$key:tt $old:tt [$($opts:tt)*]] $out:ident, $k:ident, $field:ident) => {
+        $crate::record!(@emit_if $out, $k, $field; $($opts)*);
     };
-    (@field_find $fields:tt [$key:tt [$($old:literal)*]] $input:ident, $field:ident) => {
-        $crate::record!(@find $input, $crate::record!(@enum_field $fields $key $field), [$($old),*])
+    (@emit_if $out:ident, $k:ident, $field:ident; skip = $init:expr) => { () };
+    (@emit_if $out:ident, $k:ident, $field:ident; skip_serializing $(, default = $init:expr)?) => { () };
+    (@emit_if $out:ident, $k:ident, $field:ident; skip_serializing_if = $pred:ident $(, default = $init:expr)?) => {
+        if !$pred($field) { $crate::record!(@emit_if $out, $k, $field;); }
     };
-    (@field_key $fields:tt [$key:tt $aliases:tt] $field:ident) => {
+    (@emit_if $out:ident, $k:ident, $field:ident; skip_deserializing = $init:expr) => {
+        $crate::record!(@emit_if $out, $k, $field;);
+    };
+    (@emit_if $out:ident, $k:ident, $field:ident; $(default = $init:expr)?) => {
+        if let Err(e) = $out.serialize_str(&$k.0, $k.1) { return Err(e); }
+        if let Err(e) = $out.serialize_element($field) { return Err(e); }
+    };
+    (@enum_pos [$key:tt $old:tt [$($opts:tt)*]] $input:ident, $index:ident, $ty:ty) => {
+        $crate::record!(@position $input, $index, $ty; $($opts)*)
+    };
+    (@field_value $fields:tt $key:tt $input:ident, $field:ident: $ty:ty) => {
+        match $crate::record!(@field_result $fields $key $input, $field: $ty) {
+            Ok(value) => value, Err(e) => return Err(e),
+        }
+    };
+    // Untagged decoding needs a local error so it can try the next variant.
+    (@field_result $fields:tt [$key:tt $old:tt [$($opts:tt)*]] $input:ident, $field:ident: $ty:ty) => {{
+        let result: Result<$ty, $crate::Error> = $crate::record!(
+            @enum_read $fields $key $old $input, $field: $ty; $($opts)*
+        );
+        result
+    }};
+    (@enum_read $fields:tt $key:tt $old:tt $input:ident, $field:ident: $ty:ty; skip = $init:expr) => { Ok($init) };
+    (@enum_read $fields:tt $key:tt $old:tt $input:ident, $field:ident: $ty:ty; skip_deserializing = $init:expr) => { Ok($init) };
+    (@enum_read $fields:tt $key:tt $old:tt $input:ident, $field:ident: $ty:ty; skip_serializing $(, $($tail:tt)*)?) => {
+        $crate::record!(@enum_read $fields $key $old $input, $field: $ty; $($($tail)*)?)
+    };
+    (@enum_read $fields:tt $key:tt $old:tt $input:ident, $field:ident: $ty:ty; skip_serializing_if = $pred:ident $(, $($tail:tt)*)?) => {
+        $crate::record!(@enum_read $fields $key $old $input, $field: $ty; $($($tail)*)?)
+    };
+    (@enum_read $fields:tt $key:tt [$($old:literal)*] $input:ident, $field:ident: $ty:ty; $(default = $init:expr)?) => {
+        match $crate::record!(@find $input, $crate::record!(@enum_field $fields $key $field), [$($old),*]) {
+            Ok(item) => <$ty as $crate::Deserialize>::deserialize(&item),
+            Err($crate::Error::MissingKey) => $crate::record!(@enum_absent $ty $(, $init)?),
+            Err(e) => Err(e),
+        }
+    };
+    (@enum_absent $ty:ty, $init:expr) => { Ok($init) };
+    (@enum_absent $ty:ty) => { <$ty as $crate::Deserialize>::missing_field() };
+    (@field_key $fields:tt [$key:tt $aliases:tt $opts:tt] $field:ident) => {
         $crate::record!(@bytes $crate::record!(@enum_field $fields $key $field))
     };
-    (@check_aliases $tag:ident, [$key:tt [$($old:literal)*]]) => {{
+    (@check_aliases $tag:ident, [$key:tt [$($old:literal)*] $opts:tt]) => {{
         $(
             let alias = $crate::record!(@bytes $old);
             $crate::record!(@distinct $tag, alias);

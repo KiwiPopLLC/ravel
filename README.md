@@ -421,8 +421,43 @@ as `{"action":"edit","user-id":2,"active":true}`. A field's explicit
 `uid` and `user-id` gives `Error::DuplicateKey`. For untagged enums the
 decoder can try the next variant. The attribute syntax is more limited
 than Serde's. Use one option per attribute in the order shown, with
-field renames before field aliases. Direction-specific enum renames,
-skipping and custom defaults on variant fields are unsupported.
+field renames before field aliases. Direction-specific enum renames
+remain unsupported.
+
+### Defaults and skips on named variant fields
+
+After any rename and aliases, add one field policy. For example,
+
+```rust
+fn zero(n: &u8) -> bool { *n == 0 }
+
+ravel::record! {
+    enum Request {
+        Save {
+            #[ravel(skip_serializing)]
+            pin: u8,
+            #[ravel(alias = "quantity")]
+            #[ravel(skip_serializing_if = zero, default = 0)]
+            count: u8,
+            #[ravel(skip_deserializing = 5)]
+            server: u8,
+        },
+    }
+}
+```
+
+Here `pin` is required on input and omitted from output. Missing `count`
+becomes zero, so the serializer omits it. An explicit null or duplicate
+alias still fails. The decoder ignores incoming `server` and sets it to
+five. Use `default = expr` alone to fill only an absent field, or
+`skip = expr` to ignore a field in both directions and initialize it
+locally. An input-only field can use `skip_serializing, default = expr`.
+
+These options apply to named fields across all four representations.
+External and internal positional input skips locally initialized fields
+without consuming an element. Untagged decoding can fall through to a
+later variant when a present value fails to decode. The options do not
+apply to tuple elements or whole variants. See [the tests](tests/derive.rt).
 
 ### Binary values
 

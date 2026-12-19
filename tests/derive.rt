@@ -8,6 +8,7 @@ pub struct App {
 
 
 pub fn test() -> u8 {
+    let code = variant_options(); if code != 0 { return code; }
     let variants = named_variants(); if variants != 0 { return variants; }
     let rc = cases(); if rc != 0 { return rc; }
     let rc = containers(); if rc != 0 { return rc; }
@@ -327,4 +328,34 @@ fn alias_collision() -> u8 {
     if let Err(_) = to_value(&WireFields::Change, &mut doc) { return 235; }
     let back: Result<AliasConflict, ravel::Error> = from_value(&doc);
     match back { Err(ravel::Error::DuplicateKey) => 0, _ => 236 }
+}
+
+fn omit_zero(v: &u8) -> bool { *v == 0 }
+
+ravel::record! {
+    enum Change {
+        Set {
+            #[ravel(skip = 7)]
+            local: u8,
+            #[ravel(skip_serializing, default = 8)]
+            input: u8,
+            #[ravel(skip_deserializing = 9)]
+            output: u8,
+            #[ravel(alias = "n")]
+            #[ravel(skip_serializing_if = omit_zero, default = 6)]
+            amount: u8,
+        }
+    }
+}
+
+fn variant_options() -> u8 {
+    let mut doc = Document::<16, 96>::new();
+    let item = Change::Set { local: 1, input: 2, output: 3, amount: 0 };
+    if let Err(_) = to_value(&item, &mut doc) { return 240; }
+    let body = match doc.root() { Ok(v) => v, _ => return 241 };
+    match body.get(b"Set", 3) { Ok(v) => if v.len() != 1 { return 242; }, _ => return 243 }
+    match from_value(&doc) {
+        Ok(Change::Set { local: 7, input: 8, output: 9, amount: 6 }) => 0,
+        _ => 244,
+    }
 }
