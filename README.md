@@ -71,7 +71,8 @@ Use native `f32` and `f64` fields or `Decimal::from_f32` and
 `Decimal::from_f64`. The formatter chooses the shortest decimal
 significand that converts back to the original bits. It preserves the
 sign of zero, writes a fractional digit for whole values in fixed
-notation and uses scientific notation outside decimal orders -5 to 15.
+notation and uses scientific notation outside decimal orders -6 to 12 for
+`f32` and -5 to 15 for `f64`.
 
 `Decimal::as_f32`, `as_f64` and the corresponding `Deserializer`
 methods accept any valid decimal token. Conversion rounds to the nearest

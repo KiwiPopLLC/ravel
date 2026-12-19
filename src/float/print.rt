@@ -18,12 +18,18 @@ impl Digits {
         }
     }
 
-    fn write(&self, negative: bool) -> Result<Decimal, Error> {
+    fn write(&self, negative: bool, format: Format) -> Result<Decimal, Error> {
         let mut buf = [0u8; 32];
         let mut i = 0usize;
         if negative { buf[0] = b'-'; i += 1; }
         let mut j = 0usize;
-        if self.order < -5 || self.order >= 16 {
+        // Match the precision-specific fixed notation windows in serde_json.
+        let scientific = if format.fraction == 23 {
+            self.order < -6 || self.order >= 13
+        } else {
+            self.order < -5 || self.order >= 16
+        };
+        if scientific {
             buf[i] = self.data[0];
             i += 1;
             if self.len > 1 { buf[i] = b'.'; i += 1; }
@@ -125,7 +131,7 @@ pub(super) fn print(bits: u64, format: Format) -> Result<Decimal, Error> {
             // When either digit works, prefer nearest with ties to even.
             let cmp = a.cmp(&gap);
             if up && (!down || cmp > 0 || (cmp == 0 && digit & 1 != 0)) { out.round_up(); }
-            return out.write(negative);
+            return out.write(negative, format);
         }
         a.mul_add(10, 0);
         low.mul_add(10, 0);
