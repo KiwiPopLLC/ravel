@@ -2,6 +2,17 @@
 use crate::{Error, Text, Document};
 use crate::number::decimal;
 
+/// Minimal pull iterator for bootstrap cores without IntoIterator.
+pub trait Iterator {
+    type Item;
+    fn next(&mut self) -> core::Option<Self::Item>;
+}
+
+impl<'a, I: Iterator> Iterator for &'a mut I {
+    type Item = I::Item;
+    fn next(&mut self) -> core::Option<Self::Item> { I::next(*self) }
+}
+
 pub trait Serialize {
     fn serialize_tagged<S: Serializer>(&self, out: &mut S) -> Result<(), Error> { self.serialize_fields(out) }
     /// Emit entries into an already open map. Scalars cannot be flattened.
@@ -19,6 +30,25 @@ pub trait Serializer {
     fn serialize_seq(&mut self) -> Result<(), Error>;
     fn serialize_map(&mut self) -> Result<(), Error>;
     fn end(&mut self) -> Result<(), Error>;
+
+    fn collect_seq<I: Iterator + Drop>(&mut self, mut iter: I) -> Result<(), Error>
+        where I::Item: Serialize + Drop {
+        if let Err(e) = self.serialize_seq() { return Err(e); }
+        while let core::Option::Some(item) = iter.next() {
+            if let Err(e) = self.serialize_element(&item) { return Err(e); }
+        }
+        self.end()
+    }
+
+    fn collect_map<K: Serialize + Drop, V: Serialize + Drop, I: Iterator<Item = (K, V)> + Drop>(
+        &mut self, mut iter: I,
+    ) -> Result<(), Error> {
+        if let Err(e) = self.serialize_map() { return Err(e); }
+        while let core::Option::Some((key, value)) = iter.next() {
+            if let Err(e) = self.serialize_entry(&key, &value) { return Err(e); }
+        }
+        self.end()
+    }
 
     fn is_human_readable(&self) -> bool { true }
     fn serialize_none(&mut self) -> Result<(), Error> { self.serialize_unit() }

@@ -1,3 +1,4 @@
+mod collect;
 mod floats;
 mod wide;
 mod shapes;
@@ -7,6 +8,7 @@ mod tree;
 use ravel::{Decode, Encode, Error, List, Object, Record, Text, Token, Value};
 
 fn main() -> u8 {
+    let code = collect::run(); if code != 0 { return code; }
     let code = floats::run();
     if code != 0 { return code; }
     let code = wide::run();

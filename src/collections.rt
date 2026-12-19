@@ -25,16 +25,45 @@ impl<T: core::Copy, const N: usize> Sequence<T, N> {
     }
 }
 
+#[derive(Drop)]
+pub struct Iter<'a, T, const N: usize> {
+    items: &'a Sequence<T, N>,
+    front: usize,
+    back: usize,
+}
+
+impl<T: core::Copy, const N: usize> Sequence<T, N> {
+    pub fn iter(&self) -> Iter<'_, T, N> {
+        Iter { items: self, front: 0, back: self.len }
+    }
+}
+
+impl<'a, T: core::Copy, const N: usize> Iter<'a, T, N> {
+    pub fn len(&self) -> usize { self.back - self.front }
+    pub fn next(&mut self) -> core::Option<&'a T> {
+        if self.front == self.back { return core::Option::None; }
+        self.front += 1;
+        match self.items.get(self.front - 1) {
+            Ok(v) => core::Option::Some(v), _ => core::Option::None,
+        }
+    }
+    pub fn next_back(&mut self) -> core::Option<&'a T> {
+        if self.front == self.back { return core::Option::None; }
+        self.back -= 1;
+        match self.items.get(self.back) {
+            Ok(v) => core::Option::Some(v), _ => core::Option::None,
+        }
+    }
+}
+
+impl<'a, T: core::Copy, const N: usize> crate::ser::Iterator for Iter<'a, T, N> {
+    type Item = &'a T;
+    fn next(&mut self) -> core::Option<Self::Item> { Iter::next(self) }
+}
+
 impl<T: Serialize + core::Copy, const N: usize> Serialize for Sequence<T, N> {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
-        if let Err(e) = s.serialize_seq() { return Err(e); }
-        let mut i = 0usize;
-        while i < self.len {
-            let item = match self.get(i) { Ok(v) => v, Err(e) => return Err(e) };
-            if let Err(e) = s.serialize_element(item) { return Err(e); }
-            i += 1;
-        }
-        s.end()
+        s.collect_seq(self.iter())
     }
 }
 
@@ -111,19 +140,43 @@ impl<T: core::Copy, const N: usize> Map<T, N> {
     }
 }
 
+#[derive(Drop)]
+pub struct MapIter<'a, T, const N: usize> { inner: Iter<'a, (Text, T), N> }
+
+impl<T: core::Copy, const N: usize> Map<T, N> {
+    pub fn iter(&self) -> MapIter<'_, T, N> { MapIter { inner: self.entries.iter() } }
+}
+
+impl<'a, T: core::Copy, const N: usize> MapIter<'a, T, N> {
+    pub fn len(&self) -> usize { self.inner.len() }
+    pub fn next(&mut self) -> core::Option<(&'a Text, &'a T)> {
+        match self.inner.next() {
+            core::Option::Some(pair) => core::Option::Some((&pair.0, &pair.1)),
+            _ => core::Option::None,
+        }
+    }
+    pub fn next_back(&mut self) -> core::Option<(&'a Text, &'a T)> {
+        match self.inner.next_back() {
+            core::Option::Some(pair) => core::Option::Some((&pair.0, &pair.1)),
+            _ => core::Option::None,
+        }
+    }
+}
+
+impl<'a, T: core::Copy, const N: usize> crate::ser::Iterator for MapIter<'a, T, N> {
+    type Item = (&'a Text, &'a T);
+    fn next(&mut self) -> core::Option<Self::Item> { MapIter::next(self) }
+}
+
 impl<T: Serialize + core::Copy, const N: usize> Serialize for Map<T, N> {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
-        if let Err(e) = s.serialize_map() { return Err(e); }
-        if let Err(e) = self.serialize_fields(s) { return Err(e); }
-        s.end()
+        s.collect_map(self.iter())
     }
 
     fn serialize_fields<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
-        let mut i = 0usize;
-        while i < self.len() {
-            let pair = match self.entries.get(i) { Ok(v) => v, Err(e) => return Err(e) };
-            if let Err(e) = s.serialize_entry(&pair.0, &pair.1) { return Err(e); }
-            i += 1;
+        let mut it = self.iter();
+        while let core::Option::Some((k, v)) = it.next() {
+            if let Err(e) = s.serialize_entry(k, v) { return Err(e); }
         }
         Ok(())
     }

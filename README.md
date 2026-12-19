@@ -155,6 +155,19 @@ local fixtures only.
 
 `Serializer::serialize_entry` dispatches through `serialize_key` followed by `serialize_value`. Formats can specialize key encoding independently of value encoding.
 
+`Serializer::collect_seq(items)` and `collect_map(pairs)` emit one item at a
+time. Use `sequence.iter()` or `map.iter()` for borrowed items in insertion
+order. Both cursors support `len`, `next` and `next_back`. To generate values
+directly, implement `ravel::ser::Iterator` with an associated `Item` and
+`next(&mut self) -> core::Option<Self::Item>`. Map items are pairs. The
+bootstrap core lacks Rust's `IntoIterator`, and the opening callbacks take
+no length hint. Collected items must support `Serialize` and `Drop`.
+
+Pass `&mut iter` to keep the cursor. A failed element or entry consumes
+that item and leaves the rest unread. The serializer stops before `end`
+and may contain a partial compound. Clear a directly used document before
+retrying. See the [collection tests](tests/collect.rt).
+
 Both `core::Option<T>` and `ravel::Optional<T>` map missing fields and null values to `None` in derived records. Explicit defaults take precedence on missing fields. Present values of the wrong type remain errors. Custom types may override `Deserialize::missing_field`.
 
 ### Editing sequences
