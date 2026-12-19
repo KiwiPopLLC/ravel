@@ -8,6 +8,7 @@ pub struct App {
 
 
 pub fn test() -> u8 {
+    let other = catch_all(); if other != 0 { return other; }
     let mixed = partial(); if mixed != 0 { return mixed; }
     let code = variant_skips(); if code != 0 { return code; }
     let code = variant_options(); if code != 0 { return code; }
@@ -439,4 +440,30 @@ fn partial() -> u8 {
     if let Err(_) = to_value(&false, &mut doc) { return 12; }
     let bad: Result<Partial, ravel::Error> = from_value(&doc);
     match bad { Err(ravel::Error::UnknownVariant) => 0, _ => 13 }
+}
+
+ravel::record! {
+    enum Updated { Unit, Future, Known(bool), }
+}
+
+ravel::record! {
+    enum Original {
+        Unit,
+        Known(u8),
+        #[ravel(other)]
+        Other,
+    }
+}
+
+fn catch_all() -> u8 {
+    let mut doc = Document::<8, 32>::new();
+    if let Err(_) = to_value(&Updated::Unit, &mut doc) { return 1; }
+    let unit: Result<Original, ravel::Error> = from_value(&doc);
+    match unit { Ok(Original::Unit) => {}, _ => return 2 }
+    if let Err(_) = to_value(&Updated::Future, &mut doc) { return 3; }
+    let unknown: Result<Original, ravel::Error> = from_value(&doc);
+    match unknown { Ok(Original::Other) => {}, _ => return 4 }
+    if let Err(_) = to_value(&Updated::Known(false), &mut doc) { return 5; }
+    let malformed: Result<Original, ravel::Error> = from_value(&doc);
+    match malformed { Err(ravel::Error::TypeMismatch) => 0, _ => 6 }
 }

@@ -425,6 +425,29 @@ decoder can try the next variant. The attribute syntax is more limited
 than Serde's. Use one option per attribute in the order shown, with
 field renames before field aliases.
 
+### Accepting new tags
+
+Use `#[ravel(other)]` on the final unit variant of an externally,
+internally or adjacently tagged enum to accept unknown tag names.
+Known variants and their aliases still validate their payloads. The
+catch-all consumes a unit payload under the usual rules for that
+representation. It serializes with its own name or rename and loses
+the original tag.
+
+```rust
+ravel::record! {
+    #[ravel(tag = "kind")]
+    enum Message {
+        Count { n: u8 },
+        #[ravel(other)]
+        Unknown,
+    }
+}
+```
+
+Here `{"kind":"Later","n":3}` decodes as `Message::Unknown`.
+Both `{"kind":"Count"}` and `{"n":3}` fail.
+
 ### Mixing tagged variants with untagged fallbacks
 
 Put `#[ravel(untagged)]` last among the variant's attributes and group

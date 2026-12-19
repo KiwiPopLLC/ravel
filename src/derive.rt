@@ -97,6 +97,7 @@ macro_rules! record {
           $(#[ravel(skip $($both:tt)*)])?
           $(#[ravel(skip_serializing $($ser:tt)*)])?
           $(#[ravel(skip_deserializing $($de:tt)*)])?
+          $(#[ravel(other $($other:tt)*)])?
           $(#[ravel(untagged $($bare:tt)*)])?
           $variant:ident $(($($(#[ravel($($options:tt)+)])? $payload:ty),+ $(,)?))?
           $({ $( $(#[ravel(rename = $key:literal)])? $(#[ravel(alias = $old:literal)])*
@@ -108,7 +109,7 @@ macro_rules! record {
                  $field:ident: $ty:ty),* $(,)? })?),+ $(,)?
     }) => {
         $crate::record!(@group [$($action)*] $name
-            $($(untagged $($bare)*)? { [$(skip $($both)*)? $(skip_serializing $($ser)*)? $(skip_deserializing $($de)*)?]
+            $($(other $($other)*)? $(untagged $($bare)*)? { [$(skip $($both)*)? $(skip_serializing $($ser)*)? $(skip_deserializing $($de)*)?]
               [$rule [$($wire)? $(($($directions)+))?] [$($alias)*]] [$fields $($local)?] $variant
               $(($([$($($options)+)?] $payload),+))? $({ $([[$($key)?] [$($old)*] [
                   $(skip = $skip)? $(skip_deserializing = $local_value)?
@@ -117,6 +118,19 @@ macro_rules! record {
                   $(default = $default)?
               ]] $field: $ty),* })?, })+
         );
+    };
+    // A catch-all must be the last unit variant of a tagged enum.
+    // Reuse the unit decoder so external and adjacent content is checked.
+    (@group [@define $vis:vis enum [$($tag:literal)?] $content:tt] $name:ident
+        $({$($tagged:tt)*})* other { [] $rule:tt $fields:tt $variant:ident, }) => {
+        $crate::record!(@define $vis enum [$($tag)?] $content $name {
+            $($($tagged)*)* [other] $rule $fields $variant,
+        } {});
+    };
+    (@allow $side:ident [other] { $($arm:tt)* }) => { $($arm)* };
+    (@accept [other] $rule:tt $tag:ident, $variant:ident) => { true };
+    (@accept $policy:tt $rule:tt $tag:ident, $variant:ident) => {
+        $crate::record!(@matches $rule $tag, $variant)
     };
     // Only a trailing run of variants may omit their tags. Keep the
     // declaration order for both the enum and the fallback attempts.
@@ -214,7 +228,7 @@ macro_rules! record {
                     };
                     $(
                         $crate::record!(@allow read $policy {
-                            if $crate::record!(@matches $rule tag, $variant) {
+                            if $crate::record!(@accept $policy $rule tag, $variant) {
                                 $crate::record!(@variant_read $fields input, $name, $variant
                                     $(($($opt $payload),+))? $({ $($key $field: $ty),* })?);
                             }
@@ -258,7 +272,7 @@ macro_rules! record {
                     };
                     $(
                         $crate::record!(@allow read $policy {
-                            if $crate::record!(@matches $rule name, $variant) {
+                            if $crate::record!(@accept $policy $rule name, $variant) {
                                 $crate::record!(@inside_read $fields input, tag_key, $name, $variant
                                     $(($payload))? $({ $($key $field: $ty),* })?);
                             }
@@ -375,7 +389,7 @@ macro_rules! record {
                     };
                     $(
                         $crate::record!(@allow read $policy {
-                            if $crate::record!(@matches $rule name, $variant) {
+                            if $crate::record!(@accept $policy $rule name, $variant) {
                                 $crate::record!(@adj_read $fields payload, $name, $variant
                                     $(($($opt $payload),+))? $({ $($key $field: $ty),* })?);
                             }
