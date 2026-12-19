@@ -8,6 +8,8 @@ pub struct App {
 
 
 pub fn test() -> u8 {
+    let dir = directional();
+    if dir != 0 { return dir; }
     let flat = flatten();
     if flat != 0 { return flat; }
     let rc = positional();
@@ -131,4 +133,29 @@ fn flatten() -> u8 {
     let back: Flat = match from_value(&doc) { Ok(v) => v, _ => return 186 };
     if !back.app.active || back.app.number != -5 || back.tail { return 187; }
     match back.other.get(&key) { Ok(n) => if *n == 13 { 0 } else { 188 }, _ => 189 }
+}
+
+fn zero(n: &u32) -> bool { *n == 0 }
+
+ravel::record! {
+    struct Directional {
+        #[ravel(skip_serializing, default = 9)]
+        input: u32,
+        #[ravel(skip_deserializing = 5, rename = "out")]
+        output: u32,
+        #[ravel(skip_serializing_if = zero, rename = "n", alias = "count", default = 0)]
+        number: u32,
+    }
+}
+
+fn directional() -> u8 {
+    let mut doc = Document::<8, 32>::new();
+    let original = Directional { input: 42, output: 7, number: 0 };
+    if let Err(_) = to_value(&original, &mut doc) { return 190; }
+    let v: Directional = match from_value(&doc) { Ok(v) => v, _ => return 191 };
+    if v.input != 9 || v.output != 5 || v.number != 0 { return 192; }
+    if let Err(_) = to_value(&[1u32, 2], &mut doc) { return 193; }
+    let seq: Directional = match from_value(&doc) { Ok(v) => v, _ => return 194 };
+    if seq.input != 1 || seq.output != 5 || seq.number != 2 { return 195; }
+    0
 }

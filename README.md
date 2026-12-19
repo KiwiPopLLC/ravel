@@ -222,3 +222,16 @@ entries. Key names use the existing 128-byte text limit. The lookup
 scans the schema for each candidate key and allocates no temporary
 document. Scalars and unimplemented custom flattening return
 `Error::TypeMismatch`. See [the round trip](tests/derive.rt).
+
+### Directional field options
+
+Inside `record!`, use `#[ravel(skip_serializing)]` for an input-only
+field. It still participates in decoding, so provide a default if the
+field can be missing. Use `#[ravel(skip_deserializing = 5)]` to initialize
+an output-only field locally. It consumes no positional input.
+
+`#[ravel(skip_serializing_if = zero, rename = "n", default = 0)]` omits
+the entry when `fn zero(value: &u32) -> bool` returns true. Supply a
+function identifier and put the directional option before rename, aliases
+and defaults. The predicate only runs during serialization. See
+[the directional record tests](tests/derive.rt).

@@ -250,6 +250,37 @@ macro_rules! record {
         }
     };
 
+    (@flat $input:ident, $d:ident, $owner:ident, $field:ident: $ty:ty; skip_serializing_if = $predicate:ident $(, $($rest:tt)*)?) => {
+        $crate::record!(@flat $input, $d, $owner, $field: $ty; $($($rest)*)?)
+    };
+    (@position $input:ident, $index:ident, $ty:ty; skip_serializing_if = $predicate:ident $(, $($rest:tt)*)?) => {
+        $crate::record!(@position $input, $index, $ty; $($($rest)*)?)
+    };
+    (@claim $key:ident, $field:ident: $ty:ty; skip_serializing_if = $predicate:ident $(, $($rest:tt)*)?) => {
+        $crate::record!(@claim $key, $field: $ty; $($($rest)*)?)
+    };
+    (@flat $input:ident, $d:ident, $owner:ident, $field:ident: $ty:ty; skip_serializing $(, $($rest:tt)*)?) => {
+        $crate::record!(@flat $input, $d, $owner, $field: $ty; $($($rest)*)?)
+    };
+    (@position $input:ident, $index:ident, $ty:ty; skip_serializing $(, $($rest:tt)*)?) => {
+        $crate::record!(@position $input, $index, $ty; $($($rest)*)?)
+    };
+    (@claim $key:ident, $field:ident: $ty:ty; skip_serializing $(, $($rest:tt)*)?) => {
+        $crate::record!(@claim $key, $field: $ty; $($($rest)*)?)
+    };
+    // Directional skip options precede the ordinary name and default rules.
+    (@write $out:ident, $owner:ident, $field:ident; skip_serializing $(, $($rest:tt)*)?) => { () };
+    (@write $out:ident, $owner:ident, $field:ident; skip_serializing_if = $predicate:ident $(, $($rest:tt)*)?) => {{
+        if !$predicate(&$owner.$field) {
+            $crate::record!(@write $out, $owner, $field; $($($rest)*)?);
+        }
+    }};
+    (@write $out:ident, $owner:ident, $field:ident; skip_deserializing = $init:expr $(, $($rest:tt)*)?) => {
+        $crate::record!(@write $out, $owner, $field; $($($rest)*)?)
+    };
+    (@flat $input:ident, $d:ident, $owner:ident, $field:ident: $ty:ty; skip_deserializing = $init:expr $(, $($rest:tt)*)?) => { $init };
+    (@claim $key:ident, $field:ident: $ty:ty; skip_deserializing = $init:expr $(, $($rest:tt)*)?) => { () };
+    (@position $input:ident, $index:ident, $ty:ty; skip_deserializing = $init:expr $(, $($rest:tt)*)?) => { $init };
     (@flat $input:ident, $d:ident, $owner:ident, $field:ident: $ty:ty; flatten) => {{
         match <$ty as $crate::Deserialize>::deserialize_flat::<$d, $owner>($input) {
             Ok(v) => v, Err(e) => return Err(e),
