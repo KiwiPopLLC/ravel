@@ -62,14 +62,14 @@ pub trait Visitor<T> {
 }
 
 #[derive(Drop)]
-pub struct SeqAccess<'a, D> { input: &'a D, at: usize }
+pub struct SeqAccess<'a, D> { input: &'a D, at: usize, len: usize }
 
 impl<'a, D: Deserializer> SeqAccess<'a, D> {
-    pub fn size_hint(&self) -> usize { self.input.len() - self.at }
+    pub fn size_hint(&self) -> usize { self.len - self.at }
 
     pub fn next_element_seed<S: crate::DeserializeSeed + Drop>(&mut self, seed: S)
         -> Result<Optional<S::Value>, Error> {
-        if self.at == self.input.len() { return Ok(Optional::None); }
+        if self.at == self.len { return Ok(Optional::None); }
         let item = match self.input.get_index(self.at) { Ok(v) => v, Err(e) => return Err(e) };
         match seed.deserialize(&item) {
             Ok(value) => { self.at += 1; Ok(Optional::Some(value)) }
@@ -78,7 +78,7 @@ impl<'a, D: Deserializer> SeqAccess<'a, D> {
     }
 
     pub fn next_element<T: Deserialize>(&mut self) -> Result<Optional<T>, Error> {
-        if self.at == self.input.len() { return Ok(Optional::None); }
+        if self.at == self.len { return Ok(Optional::None); }
         let it = match self.input.element(self.at) { Ok(v) => v, Err(e) => return Err(e) };
         self.at += 1;
         Ok(Optional::Some(it))
@@ -152,6 +152,12 @@ impl<'a, D: Deserializer> MapAccess<'a, D> {
     }
 }
 
+pub(crate) fn sequence<D: Deserializer, T, V: Visitor<T>>(input: &D, visitor: &mut V) -> Result<T, Error> {
+    let len = match input.sequence_len() { Ok(n) => n, Err(e) => return Err(e) };
+    let mut seq = SeqAccess { input, at: 0, len };
+    visitor.visit_seq(&mut seq)
+}
+
 pub(crate) fn dispatch<D: Deserializer, T, V: Visitor<T>>(input: &D, visitor: &mut V) -> Result<T, Error> {
     match input.kind() {
         Kind::Null => visitor.visit_unit(),
@@ -161,10 +167,7 @@ pub(crate) fn dispatch<D: Deserializer, T, V: Visitor<T>>(input: &D, visitor: &m
         }
         Kind::Number => visitor.visit_number(input),
         Kind::String => visitor.visit_borrowed_str(input),
-        Kind::Array => {
-            let mut seq = SeqAccess { input, at: 0 };
-            visitor.visit_seq(&mut seq)
-        }
+        Kind::Array => sequence(input, visitor),
         Kind::Object => {
             let mut map = MapAccess { input, at: 0, pending: false };
             visitor.visit_map(&mut map)

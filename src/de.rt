@@ -1,6 +1,9 @@
 use crate::{Document, Error, Text, Kind, Optional};
 
 pub trait Deserialize {
+    /// Formats with empty form fields may omit optional primitive numbers and booleans.
+    fn is_numeric_or_bool() -> bool { false }
+
     /// Replace only after a successful decode. Implementations may reuse storage.
     fn deserialize_in_place<D: Deserializer>(input: &D, place: &mut Self) -> Result<(), Error>
         where Self: Drop {
@@ -37,6 +40,15 @@ pub trait Deserializer: Drop {
     fn is_human_readable(&self) -> bool { true }
     fn kind(&self) -> Kind;
     fn len(&self) -> usize;
+
+    /// Formats may expose a scalar as a singleton list or a map as ordered pairs.
+    fn sequence_len(&self) -> Result<usize, Error> {
+        match self.kind() { Kind::Array => Ok(self.len()), _ => Err(Error::TypeMismatch) }
+    }
+
+    fn is_none<T: Deserialize>(&self) -> bool {
+        match self.kind() { Kind::Null => true, _ => false }
+    }
 
     /// Formats supporting both keyed and positional access may expose
     /// a tuple view in addition to their ordinary map representation.
@@ -137,7 +149,7 @@ pub trait Deserializer: Drop {
     }
 
     fn deserialize_seq<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
-        match self.kind() { Kind::Array => self.deserialize_any(visitor), _ => Err(Error::TypeMismatch) }
+        crate::visit::sequence(self, visitor)
     }
 
     fn deserialize_map<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
@@ -237,7 +249,7 @@ pub fn from_value<T: Deserialize, const E: usize, const B: usize>(
 impl<T: Deserialize> Deserialize for Optional<T> {
     fn missing_field() -> Result<Self, Error> { Ok(Optional::None) }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
-        if let Kind::Null = input.kind() { return Ok(Optional::None); }
+        if input.is_none::<T>() { return Ok(Optional::None); }
         match T::deserialize(input) {
             Ok(it) => Ok(Optional::Some(it)),
             Err(e) => Err(e),
@@ -246,12 +258,15 @@ impl<T: Deserialize> Deserialize for Optional<T> {
 }
 
 impl Deserialize for bool {
+    fn is_numeric_or_bool() -> bool { true }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_bool() }
 }
 impl Deserialize for i64 {
+    fn is_numeric_or_bool() -> bool { true }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_i64() }
 }
 impl Deserialize for u64 {
+    fn is_numeric_or_bool() -> bool { true }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_u64() }
 }
 impl Deserialize for Text {
@@ -333,7 +348,7 @@ impl Deserialize for IgnoredAny {
 impl<T: Deserialize> Deserialize for core::Option<T> {
     fn missing_field() -> Result<Self, Error> { Ok(core::Option::None) }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
-        if let Kind::Null = input.kind() { return Ok(core::Option::None); }
+        if input.is_none::<T>() { return Ok(core::Option::None); }
         match T::deserialize(input) {
             Ok(it) => Ok(core::Option::Some(it)),
             Err(e) => Err(e),

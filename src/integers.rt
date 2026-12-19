@@ -8,6 +8,7 @@ impl Serialize for i8 {
     }
 }
 impl Deserialize for i8 {
+    fn is_numeric_or_bool() -> bool { true }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
         let n = match input.as_i64() { Ok(v) => v, Err(e) => return Err(e) };
         if n < -127 - 1 || n > 127 { return Err(Error::Number); }
@@ -21,6 +22,7 @@ impl Serialize for u8 {
     }
 }
 impl Deserialize for u8 {
+    fn is_numeric_or_bool() -> bool { true }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
         let n = match input.as_u64() { Ok(v) => v, Err(e) => return Err(e) };
         if n > 255 { return Err(Error::Number); }
@@ -34,6 +36,7 @@ impl Serialize for i16 {
     }
 }
 impl Deserialize for i16 {
+    fn is_numeric_or_bool() -> bool { true }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
         let n = match input.as_i64() { Ok(v) => v, Err(e) => return Err(e) };
         if n < -32767 - 1 || n > 32767 { return Err(Error::Number); }
@@ -47,6 +50,7 @@ impl Serialize for u16 {
     }
 }
 impl Deserialize for u16 {
+    fn is_numeric_or_bool() -> bool { true }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
         let n = match input.as_u64() { Ok(v) => v, Err(e) => return Err(e) };
         if n > 65535 { return Err(Error::Number); }
@@ -60,6 +64,7 @@ impl Serialize for i32 {
     }
 }
 impl Deserialize for i32 {
+    fn is_numeric_or_bool() -> bool { true }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
         let n = match input.as_i64() { Ok(v) => v, Err(e) => return Err(e) };
         if n < -2147483647 - 1 || n > 2147483647 { return Err(Error::Number); }
@@ -73,6 +78,7 @@ impl Serialize for u32 {
     }
 }
 impl Deserialize for u32 {
+    fn is_numeric_or_bool() -> bool { true }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
         let n = match input.as_u64() { Ok(v) => v, Err(e) => return Err(e) };
         if n > 4294967295 { return Err(Error::Number); }
@@ -86,6 +92,7 @@ impl Serialize for isize {
     }
 }
 impl Deserialize for isize {
+    fn is_numeric_or_bool() -> bool { true }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
         let n = match input.as_i64() { Ok(v) => v, Err(e) => return Err(e) };
         Ok(n as isize)
@@ -98,6 +105,7 @@ impl Serialize for usize {
     }
 }
 impl Deserialize for usize {
+    fn is_numeric_or_bool() -> bool { true }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
         let n = match input.as_u64() { Ok(v) => v, Err(e) => return Err(e) };
         Ok(n as usize)
@@ -110,6 +118,7 @@ impl Serialize for i128 {
     }
 }
 impl Deserialize for i128 {
+    fn is_numeric_or_bool() -> bool { true }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_i128() }
 }
 
@@ -119,5 +128,6 @@ impl Serialize for u128 {
     }
 }
 impl Deserialize for u128 {
+    fn is_numeric_or_bool() -> bool { true }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_u128() }
 }

@@ -200,6 +200,18 @@ Both `core::Option<T>` and `ravel::Optional<T>` map missing fields and null valu
 
 ### Editing sequences
 
+Format adapters can implement `Deserializer::sequence_len` and
+`get_index` for an alternate list view. Both `Sequence` and
+`deserialize_seq` use that length, including `SeqAccess::size_hint`.
+The default accepts arrays only. Tuple decoding uses `tuple_len`
+separately. The Raxum form adapter uses this distinction to expose
+one scalar as a singleton list and a map as ordered pairs.
+
+`Deserializer::is_none<T>` controls absent values for `Optional<T>` and
+`core::Option<T>`. It defaults to null. A text format can also check
+`T::is_numeric_or_bool()` when deciding how to interpret an empty
+component. This leaves ordinary document and JSON semantics unchanged.
+
 `Sequence<T, N>` supports `get_mut`, `insert`, `remove`, `swap_remove`,
 `pop`, `truncate`, `clear`, `capacity` and `is_empty` for copyable elements.
 Insertion accepts indices through the current length. Removal requires an

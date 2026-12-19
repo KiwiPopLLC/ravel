@@ -33,6 +33,11 @@ rejection or reserialized output. The macro rejects non-unit, non-final
 and fully untagged uses of `other`. Combining it with a skip policy on
 the same variant is unsupported.
 
+The [access tests](tests/access.rt) cover sequence length and primitive
+type hints. The Raxum form adapter also exercises alternate sequence
+views for repeated fields and ordered pairs. Plain documents keep
+array-only sequence access and treat only null as absent.
+
 ## Remaining differences
 
 * Documents and collections have caller-selected capacities. Text and

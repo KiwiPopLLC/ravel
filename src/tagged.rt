@@ -51,6 +51,13 @@ impl<'a, D: Deserializer> Deserializer for Payload<'a, D> {
     fn len(&self) -> usize {
         match self { Payload::Root(d, _, _) => d.len() - 1, Payload::Child(d) => d.len() }
     }
+    fn sequence_len(&self) -> Result<usize, Error> {
+        if let Payload::Child(d) = self { return d.sequence_len(); }
+        match self.kind() { Kind::Array => Ok(self.len()), _ => Err(Error::TypeMismatch) }
+    }
+    fn is_none<T: Deserialize>(&self) -> bool {
+        match self { Payload::Child(d) => d.is_none::<T>(), _ => false }
+    }
     fn get<const N: usize>(&self, key: &[u8; N], len: usize) -> Result<Self, Error> {
         if let Payload::Root(_, _, tag) = self {
             if let Ok(text) = Text::from_bytes(key, len) {

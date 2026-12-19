@@ -69,12 +69,17 @@ pub fn test() -> u8 {
     match doc.serialize_unit() { Err(Error::Trailing) => {}, _ => return 67 }
     if let Err(_) = doc.sort_all_objects() { return 236; }
     let root = match doc.root() { Ok(v) => v, Err(_) => return 68 };
+    match root.sequence_len() { Err(Error::TypeMismatch) => {}, _ => return 241 }
+    if root.is_none::<u8>() { return 242; }
     match root.get(b"a", 1) { Err(Error::DuplicateKey) => {}, _ => return 69 }
     let n: i32 = match root.deserialize_any(&mut sum) { Ok(v) => v, Err(_) => return 70 };
     if n != -5 { return 71; }
 
     if let Err(_) = to_value(&[11i8, -5, 7], &mut doc) { return 72; }
     let array = match doc.root() { Ok(v) => v, Err(_) => return 73 };
+    match array.sequence_len() { Ok(3) => {}, _ => return 243 }
+    match array.deserialize_seq(&mut sum) { Ok(13) => {}, _ => return 244 }
+    if !bool::is_numeric_or_bool() || !u128::is_numeric_or_bool() || !f64::is_numeric_or_bool() || Text::is_numeric_or_bool() { return 245; }
     let m: i32 = match array.deserialize_any(&mut sum) { Ok(v) => v, Err(_) => return 74 };
     if m != 13 { return 75; }
     match array.deserialize_tuple(3, &mut sum) { Ok(13) => {}, _ => return 144 }

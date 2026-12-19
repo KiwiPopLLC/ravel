@@ -69,10 +69,10 @@ impl<T: Serialize + core::Copy, const N: usize> Serialize for Sequence<T, N> {
 
 impl<T: Deserialize + core::Copy, const N: usize> Deserialize for Sequence<T, N> {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
-        match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
-        if input.len() > N { return Err(Error::Capacity); }
+        let len = match input.sequence_len() { Ok(n) => n, Err(e) => return Err(e) };
+        if len > N { return Err(Error::Capacity); }
         let mut out = Sequence::<T, N>::new();
-        while out.len() < input.len() {
+        while out.len() < len {
             let item = match input.element(out.len()) { Ok(v) => v, Err(e) => return Err(e) };
             if let Err(e) = out.push(item) { return Err(e); }
         }

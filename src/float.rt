@@ -38,6 +38,7 @@ impl Serialize for f32 {
 }
 
 impl Deserialize for f32 {
+    fn is_numeric_or_bool() -> bool { true }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_f32() }
 }
 
@@ -64,5 +65,6 @@ impl Serialize for f64 {
 }
 
 impl Deserialize for f64 {
+    fn is_numeric_or_bool() -> bool { true }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_f64() }
 }
