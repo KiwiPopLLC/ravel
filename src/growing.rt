@@ -3,6 +3,19 @@
 use core::operations;
 use crate::{Error, Serialize, Serializer, SerializerExt, Deserialize, Deserializer, Kind};
 
+// A zero result signals that doubling would exceed isize::MAX.
+#[total]
+fn next_mapping(bytes: usize) -> usize
+    ensures { result ≤ 9223372036854775807 }
+    ensures { bytes ≡ 0 → result ≡ 4096 }
+    ensures { result ≡ 0 ↔ 4611686018427387903 < bytes }
+    ensures { 0 < bytes → bytes ≤ 4611686018427387903 → result ≡ bytes + bytes }
+{
+    if bytes == 0 { 4096 }
+    else if bytes > 4611686018427387903usize { 0 }
+    else { bytes * 2 }
+}
+
 pub struct Growable<T> {
     data: *mut T,
     bytes: usize,
@@ -31,11 +44,11 @@ impl<T> Growable<T> {
         let align = unsafe { operations::align_of::<T>() };
         if align > 4096 || self.len == 9223372036854775807usize { return Err(Error::Capacity); }
         if self.bytes == 0 || (size != 0 && self.len >= self.bytes / size) {
-            let mut next = if self.bytes == 0 { 4096usize } else { self.bytes };
-            while size != 0 && self.len >= next / size {
-                if next > 4611686018427387903usize { return Err(Error::Capacity); }
-                next *= 2;
+            let mut next = next_mapping(self.bytes);
+            while next != 0 && size != 0 && self.len >= next / size {
+                next = next_mapping(next);
             }
+            if next == 0 { return Err(Error::Capacity); }
             // No outstanding borrows. Remapping transfers the initialized
             // prefix on success and leaves the old mapping intact on failure.
             let ptr = if self.bytes == 0 {
