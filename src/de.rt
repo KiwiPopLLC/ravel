@@ -1,6 +1,15 @@
 use crate::{Document, Error, Text, Kind, Optional};
 
 pub trait Deserialize {
+    /// Replace only after a successful decode. Implementations may reuse storage.
+    fn deserialize_in_place<D: Deserializer>(input: &D, place: &mut Self) -> Result<(), Error>
+        where Self: Drop {
+        match Self::deserialize(input) {
+            Ok(value) => { *place = value; Ok(()) }
+            Err(e) => Err(e),
+        }
+    }
+
     fn deserialize_tagged<D: Deserializer>(input: &D) -> Result<Self, Error> { Self::deserialize(input) }
     /// Named fields, including aliases, consumed before a catch-all map.
     fn claims_field(key: &crate::Text) -> Result<bool, Error> { Ok(false) }
@@ -86,6 +95,15 @@ pub trait Deserializer: Drop {
 
     fn deserialize_bool<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
         match self.kind() { Kind::Bool => self.deserialize_any(visitor), _ => Err(Error::TypeMismatch) }
+    }
+
+    fn deserialize_ignored_any<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        // Views already point at a complete validated subtree.
+        visitor.visit_unit()
+    }
+
+    fn deserialize_char<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
+        self.deserialize_str(visitor)
     }
 
     fn deserialize_str<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
@@ -264,9 +282,45 @@ impl<T: Deserialize, X: Deserialize> Deserialize for Result<T, X> {
 #[derive(Copy, Drop)]
 pub struct IgnoredAny {}
 
+impl Visitor<IgnoredAny> for IgnoredAny {
+    fn visit_bool(&mut self, _v: bool) -> Result<IgnoredAny, Error> { Ok(*self) }
+    fn visit_i64(&mut self, _v: i64) -> Result<IgnoredAny, Error> { Ok(*self) }
+    fn visit_u64(&mut self, _v: u64) -> Result<IgnoredAny, Error> { Ok(*self) }
+    fn visit_i128(&mut self, _v: i128) -> Result<IgnoredAny, Error> { Ok(*self) }
+    fn visit_u128(&mut self, _v: u128) -> Result<IgnoredAny, Error> { Ok(*self) }
+    fn visit_f64(&mut self, _v: f64) -> Result<IgnoredAny, Error> { Ok(*self) }
+    fn visit_number<D: Deserializer>(&mut self, _input: &D) -> Result<IgnoredAny, Error> { Ok(*self) }
+    fn visit_str<D: Deserializer>(&mut self, _input: &D) -> Result<IgnoredAny, Error> { Ok(*self) }
+    fn visit_bytes<D: Deserializer>(&mut self, _input: &D) -> Result<IgnoredAny, Error> { Ok(*self) }
+    fn visit_none(&mut self) -> Result<IgnoredAny, Error> { Ok(*self) }
+    fn visit_some<D: Deserializer>(&mut self, input: &D) -> Result<IgnoredAny, Error> {
+        IgnoredAny::deserialize(input)
+    }
+    fn visit_newtype_struct<D: Deserializer>(&mut self, input: &D) -> Result<IgnoredAny, Error> {
+        IgnoredAny::deserialize(input)
+    }
+    fn visit_enum<D: Deserializer>(&mut self, _data: EnumAccess<'_, D>) -> Result<IgnoredAny, Error> {
+        Ok(*self)
+    }
+    fn visit_seq<D: Deserializer>(&mut self, seq: &mut SeqAccess<'_, D>) -> Result<IgnoredAny, Error> {
+        while seq.size_hint() != 0 {
+            if let Err(e) = seq.next_element::<IgnoredAny>() { return Err(e); }
+        }
+        Ok(*self)
+    }
+    fn visit_map<D: Deserializer>(&mut self, map: &mut MapAccess<'_, D>) -> Result<IgnoredAny, Error> {
+        while map.size_hint() != 0 {
+            if let Err(e) = map.next_entry::<IgnoredAny, IgnoredAny>() { return Err(e); }
+        }
+        Ok(*self)
+    }
+    fn visit_unit(&mut self) -> Result<IgnoredAny, Error> { Ok(IgnoredAny {}) }
+}
+
 impl Deserialize for IgnoredAny {
-    fn deserialize<D: Deserializer>(_input: &D) -> Result<Self, Error> {
-        Ok(IgnoredAny {})
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        let mut visitor = IgnoredAny {};
+        input.deserialize_ignored_any(&mut visitor)
     }
 }
 

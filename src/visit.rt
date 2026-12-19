@@ -5,7 +5,19 @@ use crate::{Error, Deserialize, Deserializer, Kind, Optional};
 pub trait Visitor<T> {
     fn visit_unit(&mut self) -> Result<T, Error> { Err(Error::TypeMismatch) }
     fn visit_bool(&mut self, value: bool) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_char(&mut self, value: char) -> Result<T, Error> {
+        // Serde forwards the scalar as a temporary UTF-8 string by default.
+        let mut doc = crate::Document::<1, 4>::new();
+        if let Err(e) = crate::Serializer::serialize_char(&mut doc, value) { return Err(e); }
+        match doc.root() { Ok(view) => self.visit_str(&view), Err(e) => Err(e) }
+    }
     fn visit_str<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_borrowed_str<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> {
+        self.visit_str(input)
+    }
+    fn visit_string<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> {
+        self.visit_str(input)
+    }
     fn visit_bytes<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { Err(Error::TypeMismatch) }
     fn visit_borrowed_bytes<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { self.visit_bytes(input) }
     fn visit_byte_buf<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { self.visit_bytes(input) }
@@ -148,7 +160,7 @@ pub(crate) fn dispatch<D: Deserializer, T, V: Visitor<T>>(input: &D, visitor: &m
             Err(e) => Err(e),
         }
         Kind::Number => visitor.visit_number(input),
-        Kind::String => visitor.visit_str(input),
+        Kind::String => visitor.visit_borrowed_str(input),
         Kind::Array => {
             let mut seq = SeqAccess { input, at: 0 };
             visitor.visit_seq(&mut seq)

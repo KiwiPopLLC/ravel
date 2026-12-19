@@ -1,0 +1,68 @@
+//! A char is one Unicode scalar, including NUL and noncharacters.
+use crate::{Deserialize, Deserializer, Error, Serialize, Serializer, Visitor};
+
+pub(crate) fn encode(value: char, out: &mut [u8; 4]) -> usize
+    ensures { 1 ≤ result × result ≤ 4 }
+{
+    let code = value as u32;
+    if code < 128 {
+        out[0] = code as u8;
+        return 1;
+    }
+    let width = if code < 2048 { 2usize } else if code < 65536 { 3usize } else { 4usize };
+    let mut n = code;
+    let mut i = width - 1;
+    while i > 0 {
+        out[i] = 128 + (n % 64) as u8;
+        n = n / 64;
+        i -= 1;
+    }
+    let prefix = if width == 2 { 192u8 } else if width == 3 { 224u8 } else { 240u8 };
+    out[0] = prefix + n as u8;
+    width
+}
+
+impl Serialize for char {
+    fn serialize<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
+        out.serialize_char(*self)
+    }
+}
+
+#[derive(Drop)]
+struct Character {}
+
+impl Visitor<char> for Character {
+    fn visit_char(&mut self, value: char) -> Result<char, Error> { Ok(value) }
+
+    fn visit_str<D: Deserializer>(&mut self, input: &D) -> Result<char, Error> {
+        let mut bytes = [0u8; 4];
+        let len = match input.copy_to(&mut bytes) {
+            Ok(n) => n, Err(Error::Capacity) => return Err(Error::TypeMismatch), Err(e) => return Err(e),
+        };
+        if len == 0 || len > 4 { return Err(Error::TypeMismatch); }
+        let at = crate::utf8_error(&bytes, len);
+        if at != len { return Err(Error::InvalidUtf8(at)); }
+        let lead = bytes[0];
+        let width = if lead < 128 { 1usize } else if lead < 224 { 2usize }
+            else if lead < 240 { 3usize } else { 4usize };
+        if len != width { return Err(Error::TypeMismatch); }
+        let mask = if width == 1 { 127u8 } else if width == 2 { 31u8 }
+            else if width == 3 { 15u8 } else { 7u8 };
+        let mut code = (lead & mask) as u32;
+        let mut i = 1usize;
+        while i < width {
+            code = code * 64 + (bytes[i] - 128) as u32;
+            i += 1;
+        }
+        match char::from_u32(code) {
+            core::Option::Some(c) => Ok(c), _ => Err(Error::TypeMismatch),
+        }
+    }
+}
+
+impl Deserialize for char {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<char, Error> {
+        let mut visitor = Character {};
+        input.deserialize_char(&mut visitor)
+    }
+}

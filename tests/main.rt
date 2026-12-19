@@ -1,3 +1,4 @@
+mod scalars;
 mod collect;
 mod floats;
 mod wide;
@@ -8,6 +9,7 @@ mod tree;
 use ravel::{Decode, Encode, Error, List, Object, Record, Text, Token, Value};
 
 fn main() -> u8 {
+    let code = scalars::run(); if code != 0 { return code; }
     let code = collect::run(); if code != 0 { return code; }
     let code = floats::run();
     if code != 0 { return code; }

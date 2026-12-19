@@ -25,6 +25,11 @@ pub trait Serialize {
 pub trait Serializer {
     fn serialize_unit(&mut self) -> Result<(), Error>;
     fn serialize_bool(&mut self, value: bool) -> Result<(), Error>;
+    fn serialize_char(&mut self, value: char) -> Result<(), Error> {
+        let mut bytes = [0u8; 4];
+        let len = crate::character::encode(value, &mut bytes);
+        self.serialize_str(&bytes, len)
+    }
     fn serialize_str<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), Error>;
     fn serialize_number<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), Error>;
     fn serialize_seq(&mut self) -> Result<(), Error>;

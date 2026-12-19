@@ -56,6 +56,22 @@ fn round_trip() -> Result<(i32, Optional<u8>), Error> {
 - `deserialize_any` dispatches to `Visitor`. `SeqAccess::next_element` and `MapAccess::next_entry` return typed values until `Optional::None`. The visitor decides how many entries to consume.
 - Integer reads reject fractional or exponent tokens and check the target range. `serialize_number` accepts an exact decimal representation with optional fraction and exponent. It preserves every digit, including numbers outside the 64-bit range.
 
+### Characters and replacement decoding
+
+A Rattle `char` serializes as one UTF-8 scalar through `serialize_char`.
+The default `deserialize_char` asks for a string. The character visitor
+rejects empty strings and multiple scalars, including a base letter
+followed by a combining mark. Both the standalone and Rokio bootstrap
+cores provide checked `char::from_u32`. The [scalar tests](tests/scalars.rt)
+round-trip every Unicode scalar and reject surrogate code points.
+
+Use `T::deserialize_in_place(&view, &mut value)` for a target with
+`Drop`. The default implementation decodes a replacement first and
+preserves the old value on failure. Custom implementations can reuse
+storage. `IgnoredAny::deserialize` calls `deserialize_ignored_any` to
+skip a validated subtree. The default calls `visit_unit`. Parsing the
+original input still requires enough document storage for skipped data.
+
 ### Wide integers
 
 Use native `i128` and `u128` fields with the derive macros. The default
@@ -193,7 +209,11 @@ or exact handling of numbers beyond 128 bits.
 Newtypes forward the input to `visit_newtype_struct`. Structs accept
 maps or sequences. Tuples check length before visiting. The Rattle
 methods take a mutable visitor and omit Serde's static type and field
-names. String callbacks borrow the input deserializer.
+names. String callbacks borrow the input deserializer. Document views
+call `visit_borrowed_str`. Both that callback and `visit_string` forward
+to `visit_str` by default. The latter also receives the temporary UTF-8
+view from the default `visit_char`. These callbacks do not transfer
+ownership or extend the input lifetime.
 
 ### Record aliases and positional inputs
 

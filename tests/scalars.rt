@@ -1,0 +1,58 @@
+use ravel::{Serialize, Deserialize, Deserializer, Visitor, Document, Error, IgnoredAny, to_value, from_value};
+
+#[derive(Drop)]
+struct Width {}
+impl Visitor<usize> for Width {
+    fn visit_str<D: Deserializer>(&mut self, input: &D) -> Result<usize, Error> {
+        match input.as_str() { Ok(t) => Ok(t.len()), Err(e) => Err(e) }
+    }
+    fn visit_unit(&mut self) -> Result<usize, Error> { Ok(0) }
+}
+
+#[derive(Serialize, Deserialize, Drop)]
+struct Item { key: char, value: i32 }
+
+pub fn run() -> u8 {
+    let mut visitor = Width {};
+    let mut doc = Document::<8, 64>::new();
+    let mut i = 0u32;
+    while i <= 0x10ffff {
+        match char::from_u32(i) {
+            core::Option::Some(c) => {
+                if i >= 0xd800 && i <= 0xdfff { return 1; }
+                if let Err(_) = to_value(&c, &mut doc) { return 2; }
+                let result: char = match from_value(&doc) { Ok(c) => c, _ => return 3 };
+                if result as u32 != i { return 4; }
+            }
+            core::Option::None => if i < 0xd800 || i > 0xdfff { return 5; },
+        }
+        i += 1;
+    }
+    if let core::Option::Some(_) = char::from_u32(0x110000) { return 6; }
+    match visitor.visit_char('\u{1f600}') { Ok(4) => {}, _ => return 7 }
+    let mut item = Item { key: 'a', value: 5 };
+    if let Err(_) = to_value(&Item { key: '\u{20ac}', value: 8 }, &mut doc) { return 8; }
+    {
+        let root = match doc.root() { Ok(v) => v, _ => return 9 };
+        if let Err(_) = Item::deserialize_in_place(&root, &mut item) { return 10; }
+        if item.key != '\u{20ac}' || item.value != 8 { return 11; }
+        match root.deserialize_ignored_any(&mut visitor) { Ok(0) => {}, _ => return 12 }
+        let mut ignore = IgnoredAny {};
+        if let Err(_) = root.deserialize_any(&mut ignore) { return 18; }
+        if let Err(_) = IgnoredAny::deserialize(&root) { return 13; }
+    }
+    if let Err(_) = to_value(&('x', true, 42u8), &mut doc) { return 19; }
+    {
+        let root = match doc.root() { Ok(v) => v, _ => return 20 };
+        let mut ignore = IgnoredAny {};
+        if let Err(_) = root.deserialize_any(&mut ignore) { return 21; }
+        let first = match root.get_index(0) { Ok(v) => v, _ => return 22 };
+        match visitor.visit_string(&first) { Ok(1) => {}, _ => return 23 }
+        match first.deserialize_char(&mut visitor) { Ok(1) => {}, _ => return 24 }
+    }
+    if let Err(_) = to_value(&true, &mut doc) { return 14; }
+    let root = match doc.root() { Ok(v) => v, _ => return 15 };
+    if let Ok(_) = Item::deserialize_in_place(&root, &mut item) { return 16; }
+    if item.key != '\u{20ac}' || item.value != 8 { return 17; }
+    0
+}
