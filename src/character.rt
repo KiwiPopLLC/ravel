@@ -62,6 +62,7 @@ impl Visitor<char> for Character {
 
 impl Deserialize for char {
     fn deserialize<D: Deserializer>(input: &D) -> Result<char, Error> {
+        input.expect_scalar("char");
         let mut visitor = Character {};
         input.deserialize_char(&mut visitor)
     }

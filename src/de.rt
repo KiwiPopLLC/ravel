@@ -34,6 +34,10 @@ pub trait DeserializeSeed {
 }
 
 pub trait Deserializer: Drop {
+    /// Preserve the requested primitive width for formats that parse text.
+    /// Narrow integer checks can fail after a successful wider conversion.
+    fn expect_scalar(&self, name: &'static str) {}
+
     /// Decode a child through this hook to preserve its location in tracked reads.
     fn deserialize_value<T: Deserialize>(&self) -> Result<T, Error> { T::deserialize(self) }
 
@@ -259,18 +263,33 @@ impl<T: Deserialize> Deserialize for Optional<T> {
 
 impl Deserialize for bool {
     fn is_numeric_or_bool() -> bool { true }
-    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_bool() }
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        input.expect_scalar("bool");
+        input.as_bool()
+    }
 }
 impl Deserialize for i64 {
     fn is_numeric_or_bool() -> bool { true }
-    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_i64() }
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        input.expect_scalar("i64");
+        input.as_i64()
+    }
 }
 impl Deserialize for u64 {
     fn is_numeric_or_bool() -> bool { true }
-    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_u64() }
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        input.expect_scalar("u64");
+        input.as_u64()
+    }
 }
 impl Deserialize for Text {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_str() }
+}
+
+#[derive(Drop)]
+struct UnitVisitor {}
+impl Visitor<()> for UnitVisitor {
+    fn visit_unit(&mut self) -> Result<(), Error> { Ok(()) }
 }
 
 impl Deserialize for () {
@@ -279,7 +298,8 @@ impl Deserialize for () {
         Err(Error::TypeMismatch)
     }
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
-        match input.kind() { Kind::Null => Ok(()), _ => Err(Error::TypeMismatch) }
+        let mut unit = UnitVisitor {};
+        input.deserialize_unit(&mut unit)
     }
 }
 

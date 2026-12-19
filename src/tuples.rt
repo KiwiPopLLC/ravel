@@ -23,6 +23,7 @@ macro_rules! tuple {
         }
         impl<$($ty: Deserialize + Drop),+> Deserialize for ($($ty,)+) {
             fn deserialize<In: Deserializer>(input: &In) -> Result<Self, Error> {
+                if let Err(e) = input.check_tuple_struct_len($len) { return Err(e); }
                 match input.tuple_len() {
                     Ok($len) => {}, Ok(_) => return Err(Error::Index), Err(e) => return Err(e),
                 }

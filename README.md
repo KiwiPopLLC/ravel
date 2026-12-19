@@ -413,7 +413,16 @@ Formats that expose both named and ordered fields can override
 `Deserializer::tuple_len` and `get_index` for heterogeneous tuples.
 The default requires an array. Tuples still reject length mismatches
 with `Error::Index`. This lets the Raxum path adapter decode a route's
-captures by name or in pattern order.
+captures by name or in pattern order. Both tuples and tuple structs
+call `check_tuple_struct_len` before decoding their elements.
+
+Primitive integer, floating point, boolean and character decoders call
+`Deserializer::expect_scalar` before conversion. A text format can
+record the requested type for diagnostics even when the implementation
+reads a wider integer first. The hook defaults to doing nothing.
+`isize` and `usize` use the 64-bit Serde wire types. Unit decoding calls
+`deserialize_unit`, so adapters can accept a unit in a format-specific
+way. The document decoder still requires a null value.
 
 ### Naming all fields
 

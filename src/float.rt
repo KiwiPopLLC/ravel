@@ -39,7 +39,10 @@ impl Serialize for f32 {
 
 impl Deserialize for f32 {
     fn is_numeric_or_bool() -> bool { true }
-    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_f32() }
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        input.expect_scalar("f32");
+        input.as_f32()
+    }
 }
 
 pub(crate) fn read_f64<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> Result<f64, Error> {
@@ -66,5 +69,8 @@ impl Serialize for f64 {
 
 impl Deserialize for f64 {
     fn is_numeric_or_bool() -> bool { true }
-    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_f64() }
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        input.expect_scalar("f64");
+        input.as_f64()
+    }
 }
