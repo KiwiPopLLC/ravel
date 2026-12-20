@@ -111,9 +111,18 @@ fn round_trip() -> Result<(i32, Optional<u8>), Error> {
 
 - `Growable<T>` is an optional owned sequence backed by host page mappings.
   It allocates on first push, doubles storage as needed, and drops every
-  element before releasing storage. Use `get`, `get_mut`, `push` and `len`.
+  element before releasing storage. Use `get`, `get_mut`, `push`, `len` and
+  `is_empty`. Both `remove(index)` and `pop()` return the owned element or
+  `Error::Index`. Removal preserves order. `clear()` keeps the allocation.
   Mapping failure or alignment above 4096 bytes returns `Capacity`.
   A document used to serialize or decode the sequence still has its own limits.
+- `DynamicMap<T>` owns UTF-8 keys and preserves insertion order. `set(&str, value)`
+  copies a new key or replaces the value in place. `insert(String, value)`
+  takes ownership and rejects duplicates, as does deserialization. Use
+  `get`, `get_mut`, `contains_key` or `remove` with borrowed keys.
+  Lookup and removal take linear time. `as_slice` borrows the ordered entries.
+  The map implements `SerializeFields` for flattened output. Use a
+  `DynamicDocument` to preserve long keys. See the [map tests](tests/maps.rt).
 - Built-in mappings include unit, booleans, signed and unsigned integers through 128 bits, finite `f32` and `f64`, UTF-8 `Text`, Unicode `char` (exactly one scalar in a string), standard `Option<T>`, tuples of 1 through 16 elements, `Optional<T>`, externally tagged `Result<T, X>`, byte arrays, `Sequence<T, N>` and ordered `Map<T, N>` with unique `Text` keys. Sequences and maps can hold non-copyable droppable values. Use `Map::set` to update a key or `insert` to reject duplicates. `Set<T, N>` retains the first occurrence of each equal value in input order. Map and set membership use linear search. Arrays `[T; N]` decode exactly N elements, including nested arrays, and need temporary space for N optional elements.
 - `StringBuf<N>` stores up to N UTF-8 bytes. `bytes()` returns the entire storage, of which only `len()` bytes are valid. Use `ravel::String::from_str` or `from_utf8` for growable owned text. Both document serializers write borrowed `&str` and owned `String` directly. Custom serializers can override `serialize_text` to bypass the 256-byte default adapter. `Text` remains 128 bytes.
 - `OwnedValue<E, B>` copies an arbitrary subtree, including exact number spelling, into independent document storage. Its default serializes as null. Reserve at least one event for `root()`. A custom decoder must implement `Deserializer::replay` to support owned dynamic fields.

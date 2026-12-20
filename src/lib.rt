@@ -248,3 +248,5 @@ pub use dynamic::{DynamicDocument, DynamicValue};
 mod standard;
 mod string;
 pub use string::String;
+mod dynamic_map;
+pub use dynamic_map::DynamicMap;

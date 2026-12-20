@@ -1,0 +1,117 @@
+#![dialect(Rust)]
+//! Insertion-ordered owned map with UTF-8 keys. Lookup is linear.
+use crate::{Deserialize, Deserializer, Error, Growable, Kind, Serialize, SerializeFields, Serializer, String};
+
+pub struct DynamicMap<T> { entries: Growable<(String, T)> }
+
+fn same(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() { return false; }
+    let mut i = 0usize;
+    while i < a.len() {
+        if a[i] != b[i] { return false; }
+        i += 1;
+    }
+    true
+}
+
+impl<T> Default for DynamicMap<T> {
+    fn default() -> Self { Self::new() }
+}
+
+impl<T> DynamicMap<T> {
+    pub fn new() -> Self { DynamicMap { entries: Growable::new() } }
+    pub fn len(&self) -> usize { self.entries.len() }
+    pub fn is_empty(&self) -> bool { self.entries.is_empty() }
+    pub fn clear(&mut self) { self.entries.clear(); }
+    pub fn entry(&self, index: usize) -> Result<&(String, T), Error> { self.entries.get(index) }
+    pub fn as_slice(&self) -> &[(String, T)] { self.entries.as_slice() }
+
+    fn find(&self, key: &[u8]) -> usize {
+        let items = self.entries.as_slice();
+        let mut i = 0usize;
+        while i < items.len() {
+            if same(items[i].0.as_bytes(), key) { return i; }
+            i += 1;
+        }
+        items.len()
+    }
+
+    pub fn contains_key(&self, key: &str) -> bool { self.find(key.as_bytes()) < self.len() }
+
+    pub fn get(&self, key: &str) -> Result<&T, Error> {
+        match self.entry(self.find(key.as_bytes())) {
+            Ok(pair) => Ok(&pair.1), Err(_) => Err(Error::MissingKey),
+        }
+    }
+
+    pub fn get_mut(&mut self, key: &str) -> Result<&mut T, Error> {
+        let i = self.find(key.as_bytes());
+        match self.entries.get_mut(i) {
+            Ok(pair) => Ok(&mut pair.1), Err(_) => Err(Error::MissingKey),
+        }
+    }
+
+    pub fn remove(&mut self, key: &str) -> Result<T, Error> {
+        let i = self.find(key.as_bytes());
+        if i == self.len() { return Err(Error::MissingKey); }
+        match self.entries.remove(i) { Ok((_, v)) => Ok(v), Err(e) => Err(e) }
+    }
+
+    /// Reject duplicate keys without replacing the stored value.
+    pub fn insert(&mut self, key: String, value: T) -> Result<(), Error> {
+        if self.find(key.as_bytes()) != self.len() { return Err(Error::DuplicateKey); }
+        self.entries.push((key, value))
+    }
+
+    /// Update an existing entry in place or copy a new key.
+    pub fn set(&mut self, key: &str, value: T) -> Result<(), Error> {
+        if let Ok(slot) = self.get_mut(key) { *slot = value; return Ok(()); }
+        let key = match String::from_str(key) { Ok(k) => k, Err(e) => return Err(e) };
+        self.entries.push((key, value))
+    }
+}
+
+impl<T: Serialize> SerializeFields for DynamicMap<T> {
+    fn serialize_fields<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
+        let mut i = 0usize;
+        while i < self.len() {
+            let pair = match self.entry(i) { Ok(v) => v, Err(e) => return Err(e) };
+            if let Err(e) = pair.0.serialize(out) { return Err(e); }
+            if let Err(e) = pair.1.serialize(out) { return Err(e); }
+            i += 1;
+        }
+        Ok(())
+    }
+}
+
+impl<T: Serialize> Serialize for DynamicMap<T> {
+    fn serialize<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
+        if let Err(e) = out.serialize_map() { return Err(e); }
+        if let Err(e) = self.serialize_fields(out) { return Err(e); }
+        out.end()
+    }
+}
+
+impl<T: Deserialize> Deserialize for DynamicMap<T> {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        match input.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
+        let mut map = Self::new();
+        let mut pos = 0usize;
+        while map.len() < input.len() {
+            let pair = match input.next_pair(&mut pos) { Ok(v) => v, Err(e) => return Err(e) };
+            let key = match pair.0.as_string() { Ok(k) => k, Err(e) => return Err(e) };
+            let value = match T::deserialize(&pair.1) {
+                Ok(v) => v,
+                Err(e) => {
+                    if input.detailed() {
+                        if let Ok(name) = pair.0.as_str() { return Err(e.at_field(name)); }
+                        return Err(e.at_index(map.len()));
+                    }
+                    return Err(e);
+                }
+            };
+            if let Err(e) = map.insert(key, value) { return Err(e); }
+        }
+        Ok(map)
+    }
+}
