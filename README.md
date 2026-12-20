@@ -60,7 +60,8 @@ struct Grant {
 
 - Standard core `Option<T>` and Ravel `Optional<T>` both decode missing fields and explicit null as their respective `None` variants. Wrong types and overflows still fail. Required fields use `Deserialize::missing`, which returns `MissingKey` unless overridden. Use `skip_serializing_if = "Option::is_none"` or `"Optional::is_none"` to omit a None key. A normal None writes null. No other predicates are supported.
 - A bare field `default` uses the field type's `Default`. A container `default` uses the corresponding fields of one `Self::default()`. Explicit field defaults take precedence. A standalone `skip` or `skip = expr` initializes locally in both APIs.
-- `rename_all` applies ASCII conversion to snake_case struct fields or PascalCase unit enum variants. Supported values are `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `SCREAMING-KEBAB-CASE`, `lowercase` and `UPPERCASE`. Field `rename` overrides the convention. One read-only `alias` may accompany it. Supplying the canonical name and its alias together fails with `DuplicateKey`. Use distinct names and aliases.
+- `rename_all` applies ASCII conversion to snake_case struct fields or PascalCase unit enum variants. Supported values are `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `SCREAMING-KEBAB-CASE`, `lowercase` and `UPPERCASE`. Field `rename` overrides the convention. Up to four read-only aliases may accompany it, for example `#[ravel(alias = "id", alias = "old_id")]`. Supplying the canonical name and its alias together fails with `DuplicateKey`. Use distinct names and aliases.
+- `skip_serializing` only omits the output field. `skip_deserializing` ignores that input field and uses its field default or the type's `Default`. Under `deny_unknown_fields` a skipped input name is unknown.
 - `deny_unknown_fields` rejects unknown keys. A key over 128 bytes returns `Capacity` in strict mode and is ignored otherwise. The decoder makes one pass over object entries and compares each key with the declared names. Stack storage for names and slots scales with the number of declared fields.
 - For field and index diagnostics call `document.decode_detailed()`. The innermost annotated error carries a `Problem` and its canonical field name or element index. Ordinary reads preserve the previous error variants.
 
@@ -108,7 +109,7 @@ fn round_trip() -> Result<(i32, Optional<u8>), Error> {
   Mapping failure or alignment above 4096 bytes returns `Capacity`.
   A document used to serialize or decode the sequence still has its own limits.
 - Built-in mappings include unit, booleans, signed and unsigned integers through 128 bits, finite `f32` and `f64`, UTF-8 `Text`, Unicode `char` (exactly one scalar in a string), standard `Option<T>`, tuples of 1 through 16 elements, `Optional<T>`, externally tagged `Result<T, X>`, byte arrays, `Sequence<T, N>` and ordered `Map<T, N>` with unique `Text` keys. Sequences and maps can hold non-copyable droppable values. Use `Map::set` to update a key or `insert` to reject duplicates. `Set<T, N>` retains the first occurrence of each equal value in input order. Map and set membership use linear search. Arrays `[T; N]` decode exactly N elements, including nested arrays, and need temporary space for N optional elements.
-- `StringBuf<N>` stores up to N UTF-8 bytes. `bytes()` returns the entire storage, of which only `len()` bytes are valid. Borrowed `&str` output uses a 256-byte scratch buffer. `Text` remains 128 bytes.
+- `StringBuf<N>` stores up to N UTF-8 bytes. `bytes()` returns the entire storage, of which only `len()` bytes are valid. Use `ravel::String::from_str` or `from_utf8` for growable owned text. Both document serializers write borrowed `&str` and owned `String` directly. Custom serializers can override `serialize_text` to bypass the 256-byte default adapter. `Text` remains 128 bytes.
 - `OwnedValue<E, B>` copies an arbitrary subtree, including exact number spelling, into independent document storage. Its default serializes as null. Reserve at least one event for `root()`. A custom decoder must implement `Deserializer::replay` to support owned dynamic fields.
 - `ValueRef::as_array()` and `as_object()` return forward cursors with `next_as` and `next_entry`. `lookup` distinguishes missing from null. `decode` reads a typed subtree. `validate_unique` checks all nested keys without recursion and takes quadratic time in the width of each object. Plain lookup rejects ambiguity only for the requested key. Custom decoders may override `next_item` and `next_pair` to avoid indexed traversal. Start each position at zero and use it only with the original container.
 - `deserialize_any` dispatches to `Visitor`. `SeqAccess::next_element` and `MapAccess::next_entry` return typed values until `Optional::None`. The visitor decides how many entries to consume.
@@ -173,6 +174,11 @@ number token from the document without copying into a fixed buffer. Use
 `is_null`, `is_boolean`, `is_array`, `is_object`, `is_string` and `is_number`
 to inspect shape. The signed and unsigned 64- and 128-bit predicates check
 integer conversion. `as_number()` decodes a bounded `Decimal`.
+
+`DynamicDocument` implements both traits and can serve as an owned field
+in a derived record. Decoding uses the source format's subtree replay.
+`Deserializer::as_string` returns owned UTF-8. Implement it in custom
+formats to read beyond the default `Text` limit.
 
 A dynamic subtree serializes iteratively. Implement `Serializer::serialize_scalar`
 for tokens longer than the default 128-byte scratch buffer. Use `byte(i)`

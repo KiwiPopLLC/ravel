@@ -8,6 +8,26 @@ pub trait Serialize {
 }
 
 pub trait Serializer {
+    fn is_human_readable(&self) -> bool { true }
+    fn serialize_text(&mut self, text: &str) -> Result<(), Error> {
+        let mut bytes = [0u8; 256];
+        if text.len() > 256 { return Err(Error::Capacity); }
+        let mut i = 0usize;
+        while i < text.len() { bytes[i] = text.as_bytes()[i]; i += 1; }
+        self.serialize_str(&bytes, text.len())
+    }
+    fn serialize_none(&mut self) -> Result<(), Error> { self.serialize_unit() }
+    fn serialize_bytes<const N: usize>(&mut self, data: &[u8; N], len: usize) -> Result<(), Error> {
+        if len > N { return Err(Error::Capacity); }
+        if let Err(e) = self.serialize_seq() { return Err(e); }
+        let mut i = 0usize;
+        while i < len {
+            if let Err(e) = self.serialize_u64(data[i] as u64) { return Err(e); }
+            i += 1;
+        }
+        self.end()
+    }
+
     /// Override for dynamically sized text and number tokens beyond 128 bytes.
     fn serialize_scalar(&mut self, value: &crate::DynamicValue<'_>) -> Result<(), Error> {
         let mut buf = [0u8; 128];
@@ -73,6 +93,13 @@ pub trait Serializer {
 
 /// Separate generic helpers keep the proof dependencies between traits acyclic.
 pub trait SerializerExt: Serializer {
+    fn serialize_some<T: Serialize>(&mut self, value: &T) -> Result<(), Error> {
+        value.serialize(self)
+    }
+    fn collect_seq<T: Serialize, const N: usize>(&mut self, values: &[T; N]) -> Result<(), Error> {
+        values.serialize(self)
+    }
+
     fn serialize_field<const N: usize, T: Serialize>(&mut self, key: &[u8; N], value: &T) -> Result<(), Error> {
         if let Err(e) = self.serialize_str(key, N) { return Err(e); }
         value.serialize(self)

@@ -92,6 +92,30 @@ impl<const E: usize, const B: usize> Document<E, B> {
 }
 
 impl<const E: usize, const B: usize> Serializer for Document<E, B> {
+    fn serialize_scalar(&mut self, v: &crate::DynamicValue<'_>) -> Result<(), Error> {
+        if !v.is_number() && !v.is_string() { return Err(Error::TypeMismatch); }
+        if v.len() > B - self.used { return Err(Error::Capacity); }
+        if let Err(e) = self.append(v.kind(), self.used, v.len()) { return Err(e); }
+        let mut i = 0usize;
+        while i < v.len() {
+            self.bytes[self.used] = match v.byte(i) { Ok(b) => b, Err(e) => return Err(e) };
+            self.used += 1;
+            i += 1;
+        }
+        Ok(())
+    }
+
+    fn serialize_text(&mut self, value: &str) -> Result<(), Error> {
+        if value.len() > B - self.used { return Err(Error::Capacity); }
+        if let Err(e) = self.append(Kind::String, self.used, value.len()) { return Err(e); }
+        let mut i = 0usize;
+        while i < value.len() {
+            self.bytes[self.used] = value.as_bytes()[i];
+            self.used += 1;
+            i += 1;
+        }
+        Ok(())
+    }
     fn serialize_unit(&mut self) -> Result<(), Error> { self.append(Kind::Null, 0, 0) }
 
     fn serialize_bool(&mut self, value: bool) -> Result<(), Error> {
@@ -319,6 +343,12 @@ impl<'a, const E: usize, const B: usize> Deserializer for ValueRef<'a, E, B> {
             Kind::Bool => Ok(self.node().start == 1),
             _ => Err(Error::TypeMismatch),
         }
+    }
+
+    fn as_string(&self) -> Result<crate::String, Error> {
+        if !self.is_string() { return Err(Error::TypeMismatch); }
+        let n = self.node();
+        crate::String::from_utf8(&self.doc.bytes[n.start..n.start + n.len])
     }
 
     fn as_str(&self) -> Result<Text, Error> {

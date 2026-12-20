@@ -366,6 +366,8 @@ macro_rules! record {
         let alias = $crate::record!(@try $crate::Names::new().convert($key, false));
         $crate::record!(@try $s.alias(alias))
     }};
+    (@option $s:ident, skip_serializing) => { $s.skip_write = true };
+    (@option $s:ident, skip_deserializing) => { $s.skip_read = true };
     (@option $s:ident, skip_serializing_if = $predicate:expr) => {
         $crate::record!(@try $s.omit($predicate))
     };
@@ -393,10 +395,11 @@ macro_rules! record {
         if $n.strict { return Err($crate::Error::InvalidSchema); }
         $crate::record!(@try $crate::SerializeFields::serialize_fields(&$owner.$field, $out));
     }};
+    (@write $n:ident, $out:ident, $owner:ident, $field:ident; skip_serializing $(, $($rest:tt)*)?) => { () };
     (@write $n:ident, $out:ident, $owner:ident, $field:ident; skip $(= $init:expr)? $(,)?) => { () };
     (@write $n:ident, $out:ident, $owner:ident, $field:ident; $($opt:tt)*) => {{
         let spec = $crate::record!(@spec $n, $field; $($opt)*);
-        if !spec.skip && !(spec.omit_none && $crate::Serialize::is_none(&$owner.$field)) {
+        if !spec.skip && !spec.skip_write && !(spec.omit_none && $crate::Serialize::is_none(&$owner.$field)) {
             $crate::record!(@try $out.serialize_str(spec.name.bytes(), spec.name.len()));
             $crate::record!(@try $crate::SerializerExt::serialize_element($out, &$owner.$field));
         }
@@ -435,7 +438,17 @@ macro_rules! record {
     }};
     (@take $f:ident, $input:ident, $specs:ident, $ty:ty, $mode:tt; skip = $init:expr $(,)?) => {{ let _ = $f.take(); $init }};
     (@take $f:ident, $input:ident, $specs:ident, $ty:ty, $mode:tt; skip $(,)?) => {{ let _ = $f.take(); <$ty as core::default::Default>::default() }};
-    (@take $f:ident, $input:ident, $specs:ident, $ty:ty, $mode:tt; $($opt:tt)*) => {{
+    (@take $f:ident, $input:ident, $specs:ident, $ty:ty, $mode:tt; $($opt:tt)*) => {
+        $crate::record!(@scan [$f $input $specs $ty, $mode] [$($opt)*]; $($opt)*)
+    };
+    (@scan [$f:ident $input:ident $specs:ident $ty:ty, $mode:tt] [$($opt:tt)*]; skip_deserializing $(, $($rest:tt)*)?) => {{
+        let _ = $f.take();
+        $crate::record!(@try $crate::record!(@fallback $ty, [skip]; $($opt)*))
+    }};
+    (@scan $params:tt $all:tt; $head:ident $(= $arg:expr)? $(, $($rest:tt)*)?) => {
+        $crate::record!(@scan $params $all; $($($rest)*)?)
+    };
+    (@scan [$f:ident $input:ident $specs:ident $ty:ty, $mode:tt] [$($opt:tt)*];) => {{
         let decoded = match $f.take() {
             Some(value) => <$ty as $crate::Deserialize>::deserialize(&value),
             None => $crate::record!(@fallback $ty, $mode; $($opt)*),
@@ -450,6 +463,7 @@ macro_rules! record {
     (@fallback $ty:ty, $mode:tt; $head:tt $($rest:tt)*) => {
         $crate::record!(@fallback $ty, $mode; $($rest)*)
     };
+    (@fallback $ty:ty, [skip];) => { Ok(<$ty as core::default::Default>::default()) };
     (@fallback $ty:ty, [default $defaults:ident $field:ident];) => { Ok($defaults.$field) };
     (@fallback $ty:ty, [required $defaults:ident $field:ident];) => { <$ty as $crate::Deserialize>::missing() };
 

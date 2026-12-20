@@ -67,6 +67,15 @@ impl Serializer for DynamicDocument {
         }
         self.append(node.kind, start, node.len)
     }
+    fn serialize_text(&mut self, value: &str) -> Result<(), Error> {
+        let start = self.bytes.len();
+        let mut i = 0usize;
+        while i < value.len() {
+            if let Err(e) = self.bytes.push(value.as_bytes()[i]) { return Err(e); }
+            i += 1;
+        }
+        self.append(Kind::String, start, value.len())
+    }
     fn serialize_unit(&mut self) -> Result<(), Error> { self.append(Kind::Null, 0, 0) }
     fn serialize_bool(&mut self, b: bool) -> Result<(), Error> {
         self.append(Kind::Bool, if b { 1 } else { 0 }, 0)
@@ -213,6 +222,10 @@ impl<'a> Deserializer for DynamicValue<'a> {
     fn as_bool(&self) -> Result<bool, Error> {
         match self.kind() { Kind::Bool => Ok(self.node().start != 0), _ => Err(Error::TypeMismatch) }
     }
+    fn as_string(&self) -> Result<crate::String, Error> {
+        if !self.is_string() { return Err(Error::TypeMismatch); }
+        match self.scalar_str() { Ok(s) => crate::String::from_str(s), Err(e) => Err(e) }
+    }
     fn as_str(&self) -> Result<Text, Error> {
         if !self.is_string() { return Err(Error::TypeMismatch); }
         let mut buf = [0u8; 128];
@@ -243,5 +256,20 @@ impl<'a> Serialize for DynamicValue<'a> {
             i += 1;
         }
         Ok(())
+    }
+}
+
+impl Serialize for DynamicDocument {
+    fn serialize<S: Serializer>(&self, output: &mut S) -> Result<(), Error> {
+        match self.root() { Ok(v) => v.serialize(output), Err(e) => Err(e) }
+    }
+}
+
+impl Deserialize for DynamicDocument {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        let mut doc = Self::new();
+        if let Err(e) = input.replay(&mut doc) { return Err(e); }
+        if let Err(e) = doc.root() { return Err(e); }
+        Ok(doc)
     }
 }

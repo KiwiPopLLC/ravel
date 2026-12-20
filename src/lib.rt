@@ -246,3 +246,5 @@ pub use growing::Growable;
 mod dynamic;
 pub use dynamic::{DynamicDocument, DynamicValue};
 mod standard;
+mod string;
+pub use string::String;

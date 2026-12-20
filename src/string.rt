@@ -1,0 +1,53 @@
+#![dialect(Rust)]
+//! Owned UTF-8 without a fixed token limit. Only validated bytes enter a String.
+use crate::{Deserialize, Deserializer, Error, Growable, Serialize, Serializer};
+
+pub struct String { bytes: Growable<u8> }
+
+impl Default for String {
+    fn default() -> Self { Self::new() }
+}
+
+impl String {
+    pub fn new() -> Self { String { bytes: Growable::new() } }
+
+    pub fn from_str(text: &str) -> Result<Self, Error> {
+        let mut out = Self::new();
+        let mut i = 0usize;
+        while i < text.len() {
+            if let Err(e) = out.bytes.push(text.as_bytes()[i]) { return Err(e); }
+            i += 1;
+        }
+        Ok(out)
+    }
+
+    pub fn from_utf8(bytes: &[u8]) -> Result<Self, Error> {
+        match core::str::from_utf8(bytes) {
+            Ok(s) => Self::from_str(s),
+            Err(e) => Err(Error::InvalidUtf8(e.valid_up_to())),
+        }
+    }
+
+    pub fn as_bytes(&self) -> &[u8] { self.bytes.as_slice() }
+    pub fn len(&self) -> usize { self.bytes.len() }
+    pub fn is_empty(&self) -> bool { self.len() == 0 }
+    pub fn as_str(&self) -> Result<&str, Error> {
+        match core::str::from_utf8(self.as_bytes()) {
+            Ok(s) => Ok(s), Err(e) => Err(Error::InvalidUtf8(e.valid_up_to())),
+        }
+    }
+}
+
+impl Serialize for String {
+    fn serialize<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
+        match self.as_str() { Ok(s) => out.serialize_text(s), Err(e) => Err(e) }
+    }
+}
+
+impl Deserialize for String {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_string() }
+}
+
+pub(crate) fn from_text(input: &crate::Text) -> Result<String, Error> {
+    String::from_utf8(&input.bytes()[..input.len()])
+}

@@ -8,6 +8,11 @@ pub trait Deserialize: Drop {
 }
 
 pub trait Deserializer: Drop {
+    fn is_human_readable(&self) -> bool { true }
+    fn as_string(&self) -> Result<crate::String, Error> {
+        match self.as_str() { Ok(text) => crate::string::from_text(&text), Err(e) => Err(e) }
+    }
+
     /// Advance an opaque position, initially zero, over the same container.
     /// The fallback supports formats with indexed access only.
     fn next_item(&self, pos: &mut usize) -> Result<Self, Error> {
