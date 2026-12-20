@@ -158,3 +158,12 @@ pub fn read_fields<D: Deserializer, const N: usize>(
     }
     Ok(result)
 }
+
+pub(crate) fn claimed<const F: usize>(name: &Text, fields: &[FieldSpec; F]) -> bool {
+    let mut i = 0usize;
+    while i < F {
+        if fields[i].accepts(name) { return true; }
+        i += 1;
+    }
+    false
+}

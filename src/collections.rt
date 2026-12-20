@@ -125,6 +125,13 @@ impl<T, const N: usize> Map<T, N> {
 impl<T: Serialize, const N: usize> Serialize for Map<T, N> {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
         if let Err(e) = s.serialize_map() { return Err(e); }
+        if let Err(e) = crate::SerializeFields::serialize_fields(self, s) { return Err(e); }
+        s.end()
+    }
+}
+
+impl<T: Serialize, const N: usize> crate::SerializeFields for Map<T, N> {
+    fn serialize_fields<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
         let mut i = 0usize;
         while i < self.len() {
             let pair = match self.entries.get(i) { Ok(v) => v, Err(e) => return Err(e) };
@@ -132,19 +139,28 @@ impl<T: Serialize, const N: usize> Serialize for Map<T, N> {
             if let Err(e) = pair.1.serialize(s) { return Err(e); }
             i += 1;
         }
-        s.end()
+        Ok(())
     }
 }
 
 impl<T: Deserialize, const N: usize> Deserialize for Map<T, N> {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        Self::deserialize_flattened(input, &[])
+    }
+
+    fn deserialize_flattened<D: Deserializer, const F: usize>(
+        input: &D, fields: &[crate::FieldSpec; F],
+    ) -> Result<Self, Error> {
         match input.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
-        if input.len() > N { return Err(Error::Capacity); }
+        if F == 0 && input.len() > N { return Err(Error::Capacity); }
         let mut map = Map::<T, N>::new();
         let mut pos = 0usize;
-        while map.len() < input.len() {
+        let mut i = 0usize;
+        while i < input.len() {
             let pair = match input.next_pair(&mut pos) { Ok(v) => v, Err(e) => return Err(e) };
             let key = match Text::deserialize(&pair.0) { Ok(v) => v, Err(e) => return Err(e) };
+            i += 1;
+            if crate::fields::claimed(&key, fields) { continue; }
             let item = match T::deserialize(&pair.1) { Ok(v) => v, Err(e) => return Err(e) };
             if let Err(e) = map.insert(key, item) { return Err(e); }
         }
