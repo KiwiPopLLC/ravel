@@ -37,6 +37,14 @@ variant. Only the canonical name is written. Put `rename_all` after
 unit variant on internally or adjacently tagged enums to handle unknown
 tags. A recognized tag with an invalid payload still fails.
 
+Use `rename_all_fields = "camelCase"` for the named fields inside tagged
+variants, separately from the tag convention selected by `rename_all`.
+`deny_unknown_fields` also checks nested named payloads and adjacent
+tag envelopes. A variant can use `skip_serializing`, `skip_deserializing`
+or `skip` to disable one or both wire directions. Trying to write a
+disabled variant reports `UnknownVariant`. A disabled read tag follows
+the ordinary unknown-tag policy.
+
 - `#[ravel(tag = "kind")]` supports unit and named variants. A variant
   `Move { x: 1 }` becomes `{"kind":"Move","x":1}`.
 - `#[ravel(tag = "type", content = "data")]` supports unit, newtype, tuple

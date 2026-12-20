@@ -6,10 +6,11 @@ use crate::{Deserializer, Error, Kind, Text};
 pub struct Names {
     pub strict: bool,
     style: &'static str,
+    field_style: &'static str,
 }
 
 impl Names {
-    pub fn new() -> Self { Names { strict: false, style: "" } }
+    pub fn new() -> Self { Names { strict: false, style: "", field_style: "" } }
 
     pub fn rename_all(&mut self, style: &'static str) -> Result<(), Error> {
         if style != "camelCase" && style != "PascalCase" && style != "lowercase"
@@ -19,6 +20,17 @@ impl Names {
         }
         self.style = style;
         Ok(())
+    }
+
+    pub fn rename_all_fields(&mut self, style: &'static str) -> Result<(), Error> {
+        let mut fields = Self::new();
+        fields.rename_all(style)?;
+        self.field_style = style;
+        Ok(())
+    }
+
+    pub fn fields(&self) -> Self {
+        Names { strict: self.strict, style: self.field_style, field_style: "" }
     }
 
     // Serde treats fields as snake_case and unit variants as PascalCase.

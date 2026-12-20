@@ -99,5 +99,57 @@ fn tagged() -> u8 {
     let other: Result<Signal, Error> = from_value(&doc);
     match other { Ok(Signal::Other) => {}, _ => return 27 }
     let missing: Result<Command<bool>, Error> = from_value(&doc);
-    match missing { Err(Error::TypeMismatch) => 0, _ => 28 }
+    match missing { Err(Error::TypeMismatch) => options(), _ => 28 }
+}
+
+#[derive(Serialize, Deserialize)]
+#[ravel(rename_all = "snake_case", rename_all_fields = "camelCase", deny_unknown_fields)]
+enum Wire {
+    NewUser { account_id: u32 },
+    #[ravel(skip_serializing)]
+    Legacy,
+    #[ravel(skip_deserializing)]
+    Outbound,
+    #[ravel(skip)]
+    Private,
+}
+
+#[derive(Serialize, Deserialize)]
+#[ravel(tag = "kind", content = "data", rename_all_fields = "camelCase", deny_unknown_fields)]
+enum Tagged { Add { record_id: u32 } }
+
+#[derive(Serialize, Deserialize)]
+#[ravel(tag = "kind", rename_all_fields = "camelCase", deny_unknown_fields)]
+enum Internal { Add { record_id: u32 } }
+
+#[derive(Serialize)]
+#[ravel(rename_all = "camelCase")]
+struct Extra { account_id: u32, extra: bool }
+
+fn options() -> u8 {
+    let mut doc = Document::<32, 128>::new();
+    if let Err(_) = to_value(&Wire::NewUser { account_id: 9 }, &mut doc) { return 29; }
+    let root = match doc.root() { Ok(v) => v, _ => return 30 };
+    let body = match root.get(b"new_user", 8) { Ok(v) => v, _ => return 31 };
+    if let Err(_) = body.get(b"accountId", 9) { return 32; }
+    match root.decode::<Wire>() { Ok(Wire::NewUser { account_id: 9 }) => {}, _ => return 33 }
+    match to_value(&Wire::Private, &mut doc) { Err(Error::UnknownVariant) => {}, _ => return 34 }
+    match to_value(&Wire::Legacy, &mut doc) { Err(Error::UnknownVariant) => {}, _ => return 35 }
+    if let Err(_) = to_value(&Wire::Outbound, &mut doc) { return 36; }
+    let out: Result<Wire, Error> = from_value(&doc);
+    match out { Err(Error::UnknownVariant) => {}, _ => return 37 }
+    if let Err(_) = to_value(&Tagged::Add { record_id: 19 }, &mut doc) { return 38; }
+    let out: Result<Tagged, Error> = from_value(&doc);
+    match out { Ok(Tagged::Add { record_id: 19 }) => {}, _ => return 39 }
+    if let Err(_) = to_value(&Internal::Add { record_id: 23 }, &mut doc) { return 40; }
+    let out: Result<Internal, Error> = from_value(&doc);
+    match out { Ok(Internal::Add { record_id: 23 }) => {}, _ => return 41 }
+    doc.clear();
+    if let Err(_) = doc.serialize_map() { return 42; }
+    if let Err(_) = doc.serialize_text("new_user") { return 43; }
+    let extra = Extra { account_id: 2, extra: true };
+    if let Err(_) = extra.serialize(&mut doc) { return 44; }
+    if let Err(_) = doc.end() { return 45; }
+    let out: Result<Wire, Error> = from_value(&doc);
+    match out { Err(Error::UnknownField(_)) => 0, _ => 46 }
 }
