@@ -227,6 +227,38 @@ for individual decoded string or exact numeric bytes. Dynamic documents
 and the JSON writer accept long tokens. Discard a document after an
 allocation failure. Dropping it releases the mappings without recursion.
 
+## Decode borrowed fields
+
+Import `Borrowed` for `get_str(&str)` and `borrow_str()` on either kind of
+view. Import `BorrowedExt` for `decode_borrowed()` and `borrow_field()`.
+The returned strings borrow decoded UTF-8 from the document and can outlive
+the cursor. Keep the document alive. Parsing may still allocate and copy.
+Use `scalar_str()` to also accept exact number tokens.
+
+```rattle
+use ravel::{BorrowDeserialize, BorrowedExt, Serialize};
+
+#[derive(Serialize, BorrowDeserialize)]
+struct Message<'a> {
+    #[ravel(rename = "body")]
+    text: &'a str,
+    reply: Option<&'a str>,
+    sequence: u64,
+}
+```
+
+The borrowed derive supports named structs with one lifetime and optional
+field renames. Missing or null options become `None`. A `Growable<&str>`
+owns the slots and borrows their contents. Implement `BorrowDeserialize`
+directly for other selection rules. See [the tests](tests/borrowed.rt).
+
+Dynamic views also expose `children`, `as_array`, `as_object`, `lookup`
+and `validate_unique`. The uniqueness check scans every object in the
+selected subtree without recursion and compares sibling keys pairwise.
+Dynamic lookup takes the last match. Bounded lookup reports duplicates.
+Use `DynamicDocument::decode_detailed` to annotate field and index errors
+for one read.
+
 ## Borrow a tree
 
 `Document<E, B>` is caller-owned storage. Each scalar costs one of the `E` event slots. Each array or object costs two plus its contents, including a string per key. The `B` bytes hold all decoded strings, keys and decimal spellings together. There is no separate depth limit. Choose capacities to fit the stack. `to_value` resets the document on entry and clears it on failure. Direct calls on the serializer may leave an unfinished document. Call `clear` before retrying.

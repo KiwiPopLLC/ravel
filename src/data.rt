@@ -217,8 +217,12 @@ impl<'a, const E: usize, const B: usize> ValueRef<'a, E, B> {
     }
 
     pub fn equals<const N: usize>(&self, bytes: &[u8; N], len: usize) -> bool {
+        self.equals_slice(bytes, len)
+    }
+
+    fn equals_slice(&self, bytes: &[u8], len: usize) -> bool {
         let node = self.node();
-        if len > N || len != node.len { return false; }
+        if len > bytes.len() || len != node.len { return false; }
         match node.kind { Kind::String | Kind::Number => {}, _ => return false }
         let mut i = 0usize;
         while i < len {
@@ -283,18 +287,7 @@ impl<'a, const E: usize, const B: usize> Deserializer for ValueRef<'a, E, B> {
     fn get<const N: usize>(&self, key: &[u8; N], len: usize) -> Result<Self, Error> {
         match self.node().kind { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
         if len > N { return Err(Error::Capacity); }
-        let mut it = match self.children() { Ok(v) => v, Err(e) => return Err(e) };
-        let mut found = E;
-        while it.has_next() {
-            let k = match it.next() { Ok(v) => v, Err(e) => return Err(e) };
-            let v = match it.next() { Ok(v) => v, Err(e) => return Err(e) };
-            if k.equals(key, len) {
-                if found != E { return Err(Error::DuplicateKey); }
-                found = v.index;
-            }
-        }
-        if found == E { return Err(Error::MissingKey); }
-        Ok(ValueRef { doc: self.doc, index: found })
+        self.get_bytes(key, len)
     }
 
     fn get_index(&self, index: usize) -> Result<Self, Error> {
@@ -444,34 +437,47 @@ impl<'a, const E: usize, const B: usize> crate::Serialize for ValueRef<'a, E, B>
 }
 
 impl<'a, const E: usize, const B: usize> ValueRef<'a, E, B> {
-    /// Check every object, including objects in arrays and ignored fields.
-    /// Walk preorder without recursion. Keys need not fit in Text.
+    pub fn scalar_str(&self) -> Result<&'a str, Error> {
+        if !self.is_string() && !self.is_number() { return Err(Error::TypeMismatch); }
+        let n = self.node();
+        match core::str::from_utf8(&self.doc.bytes[n.start..n.start + n.len]) {
+            Ok(text) => Ok(text), Err(_) => Err(Error::InvalidUtf8(0)),
+        }
+    }
+}
+
+impl<'a, const E: usize, const B: usize> ValueRef<'a, E, B> {
+    fn get_bytes(&self, key: &[u8], len: usize) -> Result<Self, Error> {
+        if !self.is_object() { return Err(Error::TypeMismatch); }
+        let mut it = match self.children() { Ok(v) => v, Err(e) => return Err(e) };
+        let mut found = E;
+        while it.has_next() {
+            let k = match it.next() { Ok(v) => v, Err(e) => return Err(e) };
+            let v = match it.next() { Ok(v) => v, Err(e) => return Err(e) };
+            if k.equals_slice(key, len) {
+                if found != E { return Err(Error::DuplicateKey); }
+                found = v.index;
+            }
+        }
+        if found == E { return Err(Error::MissingKey); }
+        Ok(ValueRef { doc: self.doc, index: found })
+    }
+
+    /// Check every object in this subtree, including ignored fields.
     pub fn validate_unique(&self) -> Result<(), Error> {
         let mut i = self.index;
         while i < self.node().after {
             let object = ValueRef { doc: self.doc, index: i };
             if object.is_object() {
-                let end = object.node().after - 1;
-                let mut key = i + 1;
-                while key < end {
-                    let a = self.doc.nodes[key];
-                    let mut other = i + 1;
-                    while other < key {
-                        let b = self.doc.nodes[other];
-                        if a.len == b.len {
-                            let mut n = 0usize;
-                            while n < a.len && self.doc.bytes[a.start + n] == self.doc.bytes[b.start + n] {
-                                n += 1;
-                            }
-                            if n == a.len { return Err(Error::DuplicateKey); }
-                        }
-                        other = self.doc.nodes[other + 1].after;
-                    }
-                    key = self.doc.nodes[key + 1].after;
-                }
+                if let Err(e) = crate::borrowed::unique_keys(&object) { return Err(e); }
             }
             i += 1;
         }
         Ok(())
     }
+}
+
+impl<'a, const E: usize, const B: usize> crate::Borrowed<'a> for ValueRef<'a, E, B> {
+    fn scalar_str(&self) -> Result<&'a str, Error> { self.scalar_str() }
+    fn get_str(&self, key: &str) -> Result<Self, Error> { self.get_bytes(key.as_bytes(), key.len()) }
 }

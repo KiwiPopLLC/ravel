@@ -4,7 +4,7 @@ use crate::{Deserialize, Deserializer, Error, Growable, Kind, Serialize, Seriali
 
 pub struct DynamicMap<T> { entries: Growable<(String, T)> }
 
-fn same(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() { return false; }
     let mut i = 0usize;
     while i < a.len() {
