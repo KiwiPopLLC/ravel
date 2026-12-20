@@ -41,8 +41,14 @@ Use one representation per enum. See [the shape tests](tests/shapes.rt).
 Use `#[ravel(flatten)]` alone on a concrete named struct field to write
 its fields directly into the parent. The nested decoder sees the whole
 object. Choose disjoint wire names and aliases. Both structs must tolerate
-unknown fields. Strict parents return `InvalidSchema`. Maps that collect
-all remaining keys are unsupported.
+unknown fields. Strict parents return `InvalidSchema`.
+
+A single flattened `Map<T, N>` or `DynamicMap<T>` collects keys left
+after matching the parent's declared names and aliases. Only those extra
+keys count against N. The values all decode as T. Use a dynamic map of
+`DynamicDocument` for mixed values. Avoid mixing several flattened fields
+with a catch-all map. Each flattened field sees the same parent and the
+writer does not resolve collisions between fields.
 
 ### Wire names, omitted fields and strict decoding
 
@@ -64,12 +70,28 @@ struct Grant {
 }
 ```
 
-- Standard core `Option<T>` and Ravel `Optional<T>` both decode missing fields and explicit null as their respective `None` variants. Wrong types and overflows still fail. Required fields use `Deserialize::missing`, which returns `MissingKey` unless overridden. Use `skip_serializing_if = "Option::is_none"` or `"Optional::is_none"` to omit a None key. A normal None writes null. No other predicates are supported.
+- Standard core `Option<T>` and Ravel `Optional<T>` both decode missing fields and explicit null as their respective `None` variants. Wrong types and overflows still fail. Required fields use `Deserialize::missing`, which returns `MissingKey` unless overridden. Use `skip_serializing_if = "Option::is_none"` or `"Optional::is_none"` to omit a None key. A normal None writes null. An unquoted predicate path such as `skip_serializing_if = flags::disabled` receives a shared field reference and returns a bool.
 - A bare field `default` uses the field type's `Default`. A container `default` uses the corresponding fields of one `Self::default()`. Explicit field defaults take precedence. A standalone `skip` or `skip = expr` initializes locally in both APIs.
 - `rename_all` applies ASCII conversion to snake_case struct fields or PascalCase unit enum variants. Supported values are `camelCase`, `PascalCase`, `snake_case`, `SCREAMING_SNAKE_CASE`, `kebab-case`, `SCREAMING-KEBAB-CASE`, `lowercase` and `UPPERCASE`. Field `rename` overrides the convention. Up to four read-only aliases may accompany it, for example `#[ravel(alias = "id", alias = "old_id")]`. Supplying the canonical name and its alias together fails with `DuplicateKey`. Use distinct names and aliases.
 - `skip_serializing` only omits the output field. `skip_deserializing` ignores that input field and uses its field default or the type's `Default`. Under `deny_unknown_fields` a skipped input name is unknown.
 - `deny_unknown_fields` rejects unknown keys. A key over 128 bytes returns `Capacity` in strict mode and is ignored otherwise. The decoder makes one pass over object entries and compares each key with the declared names. Stack storage for names and slots scales with the number of declared fields.
 - For field and index diagnostics call `document.decode_detailed()`. The innermost annotated error carries a `Problem` and its canonical field name or element index. Ordinary reads preserve the previous error variants.
+
+### Field adapters
+
+On a named struct, import a module and use `#[ravel(with = adapter)]`.
+The module provides `serialize(&value, &mut serializer)` and
+`deserialize(&input)`. Both return a Ravel result. Use unquoted paths
+such as `serialize_with = flags::write` or `deserialize_with = flags::read`
+for individual directions. A concrete field needs no trait implementation
+in a direction covered by a hook. The generated bounds on generic
+parameters still apply. Under the Rust dialect, use a Rattle dialect
+module for a generic serializer hook to avoid an implicit Drop bound
+on the serializer. See the [compiled adapter](tests/codecs.rt).
+
+A missing field with a custom decoder returns `MissingKey` unless a
+default applies. Explicit null reaches the decoder. Renames, aliases
+and detailed field errors use the same dispatch as ordinary fields.
 
 The original `record!` form remains available.
 

@@ -94,18 +94,33 @@ impl<T: Serialize> Serialize for DynamicMap<T> {
 
 impl<T: Deserialize> Deserialize for DynamicMap<T> {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        Self::deserialize_flattened(input, &[])
+    }
+
+    fn deserialize_flattened<D: Deserializer, const F: usize>(
+        input: &D, fields: &[crate::FieldSpec; F],
+    ) -> Result<Self, Error> {
         match input.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
         let mut map = Self::new();
         let mut pos = 0usize;
-        while map.len() < input.len() {
+        let mut i = 0usize;
+        while i < input.len() {
             let pair = match input.next_pair(&mut pos) { Ok(v) => v, Err(e) => return Err(e) };
+            i += 1;
+            if F != 0 {
+                match pair.0.as_str() {
+                    Ok(k) => if crate::fields::claimed(&k, fields) { continue; },
+                    Err(Error::Capacity) => {},
+                    Err(e) => return Err(e),
+                }
+            }
             let key = match pair.0.as_string() { Ok(k) => k, Err(e) => return Err(e) };
             let value = match T::deserialize(&pair.1) {
                 Ok(v) => v,
                 Err(e) => {
                     if input.detailed() {
                         if let Ok(name) = pair.0.as_str() { return Err(e.at_field(name)); }
-                        return Err(e.at_index(map.len()));
+                        return Err(e.at_index(i - 1));
                     }
                     return Err(e);
                 }

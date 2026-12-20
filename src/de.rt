@@ -5,6 +5,12 @@ pub trait Deserialize: Drop {
     fn missing() -> Result<Self, Error> { Err(Error::MissingKey) }
 
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error>;
+
+    /// Structs look up their own fields in the parent. Maps override this
+    /// to collect only the keys left after named fields and aliases.
+    fn deserialize_flattened<D: Deserializer, const F: usize>(
+        input: &D, _fields: &[crate::FieldSpec; F],
+    ) -> Result<Self, Error> { Self::deserialize(input) }
 }
 
 pub trait Deserializer: Drop {

@@ -1,0 +1,45 @@
+#![dialect(Rust)]
+use ravel::{Deserialize, Deserializer, Document, Error, Serialize, from_value, to_value};
+
+#[derive(Drop)]
+struct Flag(bool);
+mod flag {
+    #![dialect(Rattle)]
+    use super::Flag;
+    use ravel::{Deserializer, Serializer, Serialize, Error};
+
+    pub fn serialize<S: Serializer>(v: &Flag, out: &mut S) -> Result<(), Error> {
+        let n = if v.0 { 1u8 } else { 0u8 };
+        n.serialize(out)
+    }
+    pub fn deserialize<D: Deserializer>(input: &D) -> Result<Flag, Error> {
+        match input.as_u64() { Ok(0) => Ok(Flag(false)), Ok(1) => Ok(Flag(true)), _ => Err(Error::TypeMismatch) }
+    }
+    pub fn disabled(v: &Flag) -> bool { !v.0 }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Config {
+    #[ravel(rename = "enabled", with = flag, alias = "flag")]
+    active: Flag,
+    #[ravel(serialize_with = flag::serialize, skip_serializing_if = flag::disabled,
+        deserialize_with = flag::deserialize, default = Flag(false))]
+    verbose: Flag,
+}
+
+pub fn run() -> u8 {
+    let mut doc = Document::<10, 64>::new();
+    let a = Config { active: Flag(true), verbose: Flag(false) };
+    if let Err(_) = to_value(&a, &mut doc) { return 141; }
+    let root = match doc.root() { Ok(v) => v, _ => return 142 };
+    if root.len() != 1 { return 143; }
+    let b: Config = match from_value(&doc) { Ok(v) => v, _ => return 144 };
+    if !b.active.0 || b.verbose.0 { return 145; }
+    let c = Config { active: Flag(false), verbose: Flag(true) };
+    if let Err(_) = to_value(&c, &mut doc) { return 146; }
+    let d: Config = match from_value(&doc) { Ok(v) => v, _ => return 147 };
+    if d.active.0 || !d.verbose.0 { return 148; }
+    if let Err(_) = to_value(&ravel::Map::<i32, 1>::new(), &mut doc) { return 149; }
+    let missing: Result<Config, Error> = from_value(&doc);
+    match missing { Err(Error::MissingKey) => 0, _ => 150 }
+}
