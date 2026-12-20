@@ -57,6 +57,10 @@ fn records() -> u8 {
 }
 
 pub fn run() -> u8 {
+    let owned = long_text();
+    if owned != 0 { return owned; }
+    let status = standard();
+    if status != 0 { return status; }
     let code = records();
     if code != 0 { return code; }
     let mut doc = Document::<16, 256>::new();
@@ -81,4 +85,65 @@ pub fn run() -> u8 {
     if let Err(_) = to_value(&map, &mut doc) { return 231; }
     let copy: Map<Set<i32, 2>, 1> = match from_value(&doc) { Ok(v) => v, Err(_) => return 232 };
     match copy.entry(0) { Ok(pair) => if pair.1.contains(&1i32) { 0 } else { 233 }, _ => 234 }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Letter {
+    #[ravel(skip_serializing_if = "Option::is_none")]
+    value: Option<char>,
+}
+
+fn standard() -> u8 {
+    let mut doc = Document::<8, 32>::new();
+    if let Err(_) = to_value(&Letter { value: None }, &mut doc) { return 181; }
+    match doc.root() { Ok(v) => if v.len() != 0 { return 182; }, _ => return 183 }
+    let absent: Letter = match from_value(&doc) { Ok(v) => v, _ => return 184 };
+    if let Some(_) = absent.value { return 185; }
+    if let Err(_) = to_value(&Letter { value: Some('🦀') }, &mut doc) { return 186; }
+    let found: Letter = match from_value(&doc) { Ok(v) => v, _ => return 187 };
+    match found.value { Some('🦀') => {}, _ => return 188 }
+    let empty: Option<char> = None;
+    if let Err(_) = to_value(&empty, &mut doc) { return 189; }
+    match from_value(&doc) { Ok(None::<char>) => {}, _ => return 190 }
+    if let Err(_) = to_value(&"ab", &mut doc) { return 191; }
+    let invalid: Result<Option<char>, Error> = from_value(&doc);
+    match invalid { Err(Error::TypeMismatch) => 0, _ => 192 }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Payload {
+    #[ravel(alias = "old", alias = "previous")]
+    data: ravel::DynamicDocument,
+    #[ravel(skip_serializing)]
+    input: u32,
+    #[ravel(default = 7, skip_deserializing)]
+    output: u32,
+}
+
+#[derive(Serialize)]
+struct Legacy {
+    previous: ravel::String,
+    input: u32,
+    output: u32,
+}
+
+fn long_text() -> u8 {
+    let bytes = [b'x'; 513];
+    let text = match core::str::from_utf8(&bytes) { Ok(s) => s, _ => return 151 };
+    let mut doc = Document::<12, 600>::new();
+    if let Err(_) = to_value(&text, &mut doc) { return 152; }
+    let owned: ravel::String = match from_value(&doc) { Ok(v) => v, _ => return 153 };
+    if owned.as_bytes() != text.as_bytes() { return 154; }
+    match ravel::String::from_utf8(&[b'a', 255]) { Err(Error::InvalidUtf8(1)) => {}, _ => return 155 }
+    if let Err(_) = to_value(&Legacy { previous: owned, input: 8, output: 99 }, &mut doc) { return 156; }
+    let current: Payload = match from_value(&doc) { Ok(v) => v, _ => return 157 };
+    if current.input != 8 || current.output != 7 { return 158; }
+    if let Err(_) = to_value(&current, &mut doc) { return 159; }
+    let root = match doc.root() { Ok(v) => v, _ => return 160 };
+    if root.len() != 2 { return 161; }
+    if let Ok(_) = root.get(b"input", 5) { return 162; }
+    let data = match root.get(b"data", 4) { Ok(v) => v, _ => return 163 };
+    if data.len() != 513 { return 164; }
+    match data.as_string() { Ok(s) => if s.as_bytes() != text.as_bytes() { return 165; }, _ => return 166 }
+    0
 }

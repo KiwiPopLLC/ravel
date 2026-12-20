@@ -155,17 +155,8 @@ impl<T: Serialize, const N: usize> Serialize for Set<T, N> {
     }
 }
 
-/// Use bounded scratch for borrowed literals and computed keys. Larger
-/// values can be serialized directly from StringBuf<N>.
 impl<'a> Serialize for &'a str {
     fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
-        let mut bytes = [0u8; 256];
-        if self.len() > 256 { return Err(Error::Capacity); }
-        let mut i = 0usize;
-        while i < self.len() {
-            bytes[i] = self.as_bytes()[i];
-            i += 1;
-        }
-        s.serialize_str(&bytes, self.len())
+        s.serialize_text(*self)
     }
 }

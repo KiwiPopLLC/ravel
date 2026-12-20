@@ -44,7 +44,7 @@ impl DynamicDocument {
         Ok(())
     }
 
-    fn scalar<const N: usize>(&mut self, kind: Kind, data: &[u8; N], len: usize) -> Result<(), Error> {
+    fn scalar(&mut self, kind: Kind, data: &[u8], len: usize) -> Result<(), Error> {
         let start = self.bytes.len();
         let mut i = 0usize;
         while i < len {
@@ -67,6 +67,10 @@ impl Serializer for DynamicDocument {
         }
         self.append(node.kind, start, node.len)
     }
+    fn serialize_text(&mut self, value: &str) -> Result<(), Error> {
+        self.scalar(Kind::String, value.as_bytes(), value.len())
+    }
+
     fn serialize_unit(&mut self) -> Result<(), Error> { self.append(Kind::Null, 0, 0) }
     fn serialize_bool(&mut self, b: bool) -> Result<(), Error> {
         self.append(Kind::Bool, if b { 1 } else { 0 }, 0)
@@ -77,13 +81,19 @@ impl Serializer for DynamicDocument {
         if at != len { return Err(Error::InvalidUtf8(at)); }
         self.scalar(Kind::String, data, len)
     }
-    fn serialize_number<const N: usize>(&mut self, data: &[u8; N], len: usize) -> Result<(), Error> {
-        match crate::number_end(data, 0, len) {
-            Ok(end) => if end != len { return Err(Error::Number); },
+    fn serialize_number<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), Error> {
+        if len > N { return Err(Error::Number); }
+        self.serialize_number_slice(&bytes[..len])
+    }
+
+    fn serialize_number_slice(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        match crate::scan_number(bytes, 0, bytes.len()) {
+            Ok(n) => if n != bytes.len() { return Err(Error::Number); },
             Err(_) => return Err(Error::Number),
         }
-        self.scalar(Kind::Number, data, len)
+        self.scalar(Kind::Number, bytes, bytes.len())
     }
+
     fn serialize_seq(&mut self) -> Result<(), Error> { self.append(Kind::Array, self.parent, 0) }
     fn serialize_map(&mut self) -> Result<(), Error> { self.append(Kind::Object, self.parent, 0) }
     fn end(&mut self) -> Result<(), Error> {
@@ -108,6 +118,25 @@ impl<'a> DynamicValue<'a> {
     fn node(&self) -> Node { self.nodes[self.index] }
     fn at(&self, index: usize) -> Self { DynamicValue { nodes: self.nodes, bytes: self.bytes, index } }
     pub fn decode<T: Deserialize>(&self) -> Result<T, Error> { T::deserialize(self) }
+    pub fn is_null(&self) -> bool { match self.node().kind { Kind::Null => true, _ => false } }
+    pub fn is_boolean(&self) -> bool { match self.node().kind { Kind::Bool => true, _ => false } }
+    pub fn is_array(&self) -> bool { match self.node().kind { Kind::Array => true, _ => false } }
+    pub fn is_object(&self) -> bool { match self.node().kind { Kind::Object => true, _ => false } }
+    pub fn is_i64(&self) -> bool { match self.as_i64() { Ok(_) => true, _ => false } }
+    pub fn is_u64(&self) -> bool { match self.as_u64() { Ok(_) => true, _ => false } }
+    pub fn is_i128(&self) -> bool { match self.as_i128() { Ok(_) => true, _ => false } }
+    pub fn is_u128(&self) -> bool { match self.as_u128() { Ok(_) => true, _ => false } }
+    pub fn as_number(&self) -> Result<crate::Decimal, Error> { self.decode() }
+
+    /// Borrow an entire decoded string or number token without a fixed-size copy.
+    pub fn scalar_str(&self) -> Result<&'a str, Error> {
+        if !self.is_string() && !self.is_number() { return Err(Error::TypeMismatch); }
+        let n = self.node();
+        match core::str::from_utf8(&self.bytes[n.start..n.start + n.len]) {
+            Ok(text) => Ok(text), Err(_) => Err(Error::InvalidUtf8(0)),
+        }
+    }
+
     pub fn is_string(&self) -> bool { match self.node().kind { Kind::String => true, _ => false } }
     pub fn is_number(&self) -> bool { match self.node().kind { Kind::Number => true, _ => false } }
     pub fn byte(&self, i: usize) -> Result<u8, Error> {
@@ -194,6 +223,10 @@ impl<'a> Deserializer for DynamicValue<'a> {
     fn as_bool(&self) -> Result<bool, Error> {
         match self.kind() { Kind::Bool => Ok(self.node().start != 0), _ => Err(Error::TypeMismatch) }
     }
+    fn as_string(&self) -> Result<crate::String, Error> {
+        if !self.is_string() { return Err(Error::TypeMismatch); }
+        match self.scalar_str() { Ok(s) => crate::String::from_str(s), Err(e) => Err(e) }
+    }
     fn as_str(&self) -> Result<Text, Error> {
         if !self.is_string() { return Err(Error::TypeMismatch); }
         let mut buf = [0u8; 128];
@@ -224,5 +257,20 @@ impl<'a> Serialize for DynamicValue<'a> {
             i += 1;
         }
         Ok(())
+    }
+}
+
+impl Serialize for DynamicDocument {
+    fn serialize<S: Serializer>(&self, output: &mut S) -> Result<(), Error> {
+        match self.root() { Ok(v) => v.serialize(output), Err(e) => Err(e) }
+    }
+}
+
+impl Deserialize for DynamicDocument {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        let mut doc = Self::new();
+        if let Err(e) = input.replay(&mut doc) { return Err(e); }
+        if let Err(e) = doc.root() { return Err(e); }
+        Ok(doc)
     }
 }

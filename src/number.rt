@@ -8,7 +8,7 @@ fn digit(b: u8) -> bool
     b >= b'0' && b <= b'9'
 }
 
-fn digits<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> usize {
+fn digits(bytes: &[u8], start: usize, end: usize) -> usize {
     let mut i = start;
     while i < end && digit(bytes[i]) { i += 1; }
     i
@@ -17,7 +17,12 @@ fn digits<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> usize {
 /// Scan one base-ten number from start. The error is a byte position.
 /// The caller decides which delimiters may follow the returned prefix.
 pub fn number_end<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> Result<usize, usize> {
-    if end > N || start > end { return Err(N); }
+    scan_number(bytes, start, end)
+}
+
+/// The slice form also accepts tokens in dynamically allocated buffers.
+pub fn scan_number(bytes: &[u8], start: usize, end: usize) -> Result<usize, usize> {
+    if end > bytes.len() || start > end { return Err(bytes.len()); }
     let mut i = start;
     if i < end && bytes[i] == b'-' { i += 1; }
     if i == end || !digit(bytes[i]) { return Err(i); }

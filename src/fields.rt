@@ -62,19 +62,27 @@ impl Names {
 
 pub struct FieldSpec {
     pub name: Text,
-    alias: Option<Text>,
+    aliases: [Option<Text>; 4],
+    pub skip_read: bool,
+    pub skip_write: bool,
     pub skip: bool,
     pub omit_none: bool,
 }
 
 impl FieldSpec {
     pub fn new(name: Text) -> Self {
-        FieldSpec { name, alias: None, skip: false, omit_none: false }
+        FieldSpec { name, aliases: [None; 4], skip_read: false, skip_write: false, skip: false, omit_none: false }
     }
     pub fn alias(&mut self, name: Text) -> Result<(), Error> {
-        if self.alias.is_some() { return Err(Error::InvalidSchema); }
-        self.alias = Some(name);
-        Ok(())
+        let mut i = 0usize;
+        while i < 4 {
+            match &self.aliases[i] {
+                Some(old) => if old.same(&name) { return Err(Error::InvalidSchema); },
+                None => { self.aliases[i] = Some(name); return Ok(()); }
+            }
+            i += 1;
+        }
+        Err(Error::Capacity)
     }
     pub fn omit(&mut self, predicate: &str) -> Result<(), Error> {
         if predicate != "Option::is_none" && predicate != "Optional::is_none" {
@@ -84,9 +92,17 @@ impl FieldSpec {
         Ok(())
     }
     fn accepts(&self, key: &Text) -> bool {
-        if self.skip { return false; }
+        if self.skip || self.skip_read { return false; }
         if self.name.same(key) { return true; }
-        match &self.alias { Some(alias) => alias.same(key), None => false }
+        let mut i = 0usize;
+        while i < 4 {
+            match &self.aliases[i] {
+                Some(alias) => if alias.same(key) { return true; },
+                None => return false,
+            }
+            i += 1;
+        }
+        false
     }
 }
 

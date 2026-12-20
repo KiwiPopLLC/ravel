@@ -2,6 +2,27 @@
 //! a cursor and may decode each member with a different target type.
 use crate::{Error, Deserialize, Deserializer, Kind, Optional};
 
+/// A stateful decoder, reusable across elements and entries.
+pub trait DeserializeSeed<T> {
+    fn deserialize<D: Deserializer>(&mut self, input: &D) -> Result<T, Error>;
+}
+
+#[derive(Drop)]
+struct Plain {}
+impl<T: Deserialize> DeserializeSeed<T> for Plain {
+    fn deserialize<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> {
+        T::deserialize(input)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct IgnoredAny;
+impl Deserialize for IgnoredAny {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        match input.kind() { Kind::End => Err(Error::Unbalanced), _ => Ok(IgnoredAny) }
+    }
+}
+
 pub trait Visitor<T> {
     fn visit_unit(&mut self) -> Result<T, Error> { Err(Error::TypeMismatch) }
     fn visit_bool(&mut self, value: bool) -> Result<T, Error> { Err(Error::TypeMismatch) }
@@ -25,10 +46,15 @@ impl<'a, D: Deserializer> SeqAccess<'a, D> {
     }
 
     pub fn next_element<T: Deserialize>(&mut self) -> Result<Optional<T>, Error> {
+        self.next_element_seed(&mut Plain {})
+    }
+
+    pub fn next_element_seed<T: Drop, S: DeserializeSeed<T>>(&mut self, seed: &mut S)
+        -> Result<Optional<T>, Error> {
         if self.at >= self.input.len() { return Ok(Optional::None); }
         let mut pos = self.pos;
         let value = match self.input.next_item(&mut pos) { Ok(v) => v, Err(e) => return Err(e) };
-        let it = match T::deserialize(&value) { Ok(v) => v, Err(e) => return Err(e) };
+        let it = match seed.deserialize(&value) { Ok(v) => v, Err(e) => return Err(e) };
         self.pos = pos;
         self.at += 1;
         Ok(Optional::Some(it))
@@ -36,7 +62,7 @@ impl<'a, D: Deserializer> SeqAccess<'a, D> {
 }
 
 #[derive(Drop)]
-pub struct MapAccess<'a, D> { input: &'a D, at: usize, pos: usize }
+pub struct MapAccess<'a, D> { input: &'a D, at: usize, pos: usize, pending: Option<D> }
 
 impl<'a, D: Deserializer> MapAccess<'a, D> {
     pub fn size_hint(&self) -> usize {
@@ -44,12 +70,50 @@ impl<'a, D: Deserializer> MapAccess<'a, D> {
         if self.at < len { len - self.at } else { 0 }
     }
 
+    pub fn next_key<K: Deserialize>(&mut self) -> Result<Optional<K>, Error> {
+        self.next_key_seed(&mut Plain {})
+    }
+
+    pub fn next_key_seed<K: Drop, S: DeserializeSeed<K>>(&mut self, seed: &mut S)
+        -> Result<Optional<K>, Error> {
+        if self.pending.is_some() { return Err(Error::Unbalanced); }
+        if self.at >= self.input.len() { return Ok(Optional::None); }
+        let mut pos = self.pos;
+        let (key, value) = match self.input.next_pair(&mut pos) { Ok(v) => v, Err(e) => return Err(e) };
+        let k = match seed.deserialize(&key) { Ok(k) => k, Err(e) => return Err(e) };
+        self.pos = pos;
+        self.at += 1;
+        self.pending = Some(value);
+        Ok(Optional::Some(k))
+    }
+
+    pub fn next_value<V: Deserialize>(&mut self) -> Result<V, Error> {
+        self.next_value_seed(&mut Plain {})
+    }
+
+    /// A failed decode leaves the pending value available for a retry.
+    pub fn next_value_seed<V: Drop, S: DeserializeSeed<V>>(&mut self, seed: &mut S) -> Result<V, Error> {
+        let result = match &self.pending {
+            Some(value) => seed.deserialize(value),
+            None => return Err(Error::Unbalanced),
+        };
+        if let Ok(_) = &result { self.pending = None; }
+        result
+    }
+
     pub fn next_entry<K: Deserialize, V: Deserialize>(&mut self) -> Result<Optional<(K, V)>, Error> {
+        self.next_entry_seed(&mut Plain {}, &mut Plain {})
+    }
+
+    pub fn next_entry_seed<K: Drop, V: Drop, A: DeserializeSeed<K>, B: DeserializeSeed<V>>(
+        &mut self, key: &mut A, value: &mut B,
+    ) -> Result<Optional<(K, V)>, Error> {
+        if self.pending.is_some() { return Err(Error::Unbalanced); }
         if self.at >= self.input.len() { return Ok(Optional::None); }
         let mut pos = self.pos;
         let pair = match self.input.next_pair(&mut pos) { Ok(v) => v, Err(e) => return Err(e) };
-        let k = match K::deserialize(&pair.0) { Ok(v) => v, Err(e) => return Err(e) };
-        let v = match V::deserialize(&pair.1) { Ok(v) => v, Err(e) => return Err(e) };
+        let k = match key.deserialize(&pair.0) { Ok(v) => v, Err(e) => return Err(e) };
+        let v = match value.deserialize(&pair.1) { Ok(v) => v, Err(e) => return Err(e) };
         self.pos = pos;
         self.at += 1;
         Ok(Optional::Some((k, v)))
@@ -70,7 +134,7 @@ pub(crate) fn dispatch<'a, D: Deserializer + 'a, T, V: Visitor<T>>(input: &'a D,
             visitor.visit_seq(&mut seq)
         }
         Kind::Object => {
-            let mut map = MapAccess { input, at: 0, pos: 0 };
+            let mut map = MapAccess { input, at: 0, pos: 0, pending: None };
             visitor.visit_map(&mut map)
         }
         Kind::End => Err(Error::Unbalanced),

@@ -60,7 +60,17 @@ enum Action { Stop, Move { x: u32, y: u32 } }
 
 #[derive(Serialize, Deserialize)]
 #[ravel(tag = "type", content = "data")]
-enum Adjacent { Count(u32), Ready(bool) }
+enum Adjacent { Stop, Count(u32), Ready(bool), Item { id: u32, active: bool } }
+
+#[derive(Serialize, Deserialize)]
+#[ravel(transparent)]
+struct Wrapper<T> { inner: T }
+
+#[derive(Serialize, Deserialize)]
+struct Code<T>(pub T);
+
+#[derive(Serialize, Deserialize)]
+struct Empty;
 
 #[derive(Serialize, Deserialize)]
 #[ravel(untagged)]
@@ -71,6 +81,14 @@ enum Pair { Point(u32, u32), State(bool, u32) }
 
 fn representations() -> u8 {
     let mut doc = Document::<64, 256>::new();
+    let mixed = (Adjacent::Stop, Adjacent::Item { id: 44, active: false },
+        Wrapper { inner: Code(3u8) }, Empty);
+    if let Err(_) = to_value(&mixed, &mut doc) { return 151; }
+    let out: Result<(Adjacent, Adjacent, Wrapper<Code<u8>>, Empty), Error> = from_value(&doc);
+    match out {
+        Ok((Adjacent::Stop, Adjacent::Item { id: 44, active: false }, Wrapper { inner: Code(3) }, Empty)) => {},
+        _ => return 152,
+    }
     let values = (Action::Stop, Action::Move { x: 1, y: 2 }, Adjacent::Ready(true),
         Scalar::Wide(300), Scalar::Wide(7), Pair::State(false, 3));
     if let Err(_) = to_value(&values, &mut doc) { return 201; }
