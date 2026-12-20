@@ -1,0 +1,103 @@
+#![dialect(Rust)]
+use ravel::{Document, Serialize, Deserialize, Serializer, Deserializer, Error, to_value, from_value};
+
+#[derive(Serialize, Deserialize)]
+struct Color<T>(pub T, pub T, pub T);
+
+#[derive(Serialize, Deserialize)]
+#[ravel(rename_all = "snake_case")]
+enum Event<T> {
+    IsReady,
+    #[ravel(rename = "rgb", alias = "colour")]
+    Color(T, T, T),
+    Named { id: T },
+    Score(T),
+}
+
+#[derive(Serialize, Deserialize)]
+#[ravel(untagged)]
+enum Shape<T> {
+    Named { flag: bool, id: T },
+    Simple { id: T },
+    Point(T, T),
+    Scalar(T),
+    Nothing,
+}
+
+pub fn run() -> u8 {
+    let mut doc = Document::<48, 256>::new();
+    let events = (Event::<u8>::IsReady, Event::Color(1u8, 2u8, 3u8), Event::Named { id: 4u8 }, Event::Score(5u8));
+    if let Err(_) = to_value(&events, &mut doc) { return 1; }
+    let root = match doc.root() { Ok(v) => v, _ => return 2 };
+    let first = match root.get_index(0) { Ok(v) => v, _ => return 3 };
+    if !first.equals(b"is_ready", 8) { return 4; }
+    let item = match root.get_index(1) { Ok(v) => v, _ => return 5 };
+    let rgb = match item.get(b"rgb", 3) { Ok(v) => v, _ => return 6 };
+    match rgb.decode::<Color<u8>>() { Ok(Color(1, 2, 3)) => {}, _ => return 7 }
+    let copy: Result<(Event<u8>, Event<u8>, Event<u8>, Event<u8>), Error> = from_value(&doc);
+    match copy {
+        Ok((Event::IsReady, Event::Color(1, 2, 3), Event::Named { id: 4 }, Event::Score(5))) => {},
+        _ => return 8,
+    }
+    doc.clear();
+    if let Err(_) = doc.serialize_map() { return 9; }
+    if let Err(_) = doc.serialize_text("colour") { return 10; }
+    if let Err(_) = Color(4u8, 5u8, 6u8).serialize(&mut doc) { return 11; }
+    if let Err(_) = doc.end() { return 12; }
+    let old: Result<Event<u8>, Error> = from_value(&doc);
+    match old { Ok(Event::Color(4, 5, 6)) => {}, _ => return 13 }
+    let shapes = (Shape::Named { flag: true, id: 1u8 }, Shape::Simple { id: 2u8 }, Shape::Point(3u8, 4u8),
+        Shape::Scalar(5u8), Shape::<u8>::Nothing);
+    if let Err(_) = to_value(&shapes, &mut doc) { return 14; }
+    let values: Result<(Shape<u8>, Shape<u8>, Shape<u8>, Shape<u8>, Shape<u8>), Error> = from_value(&doc);
+    match values {
+        Ok((Shape::Named { flag: true, id: 1 }, Shape::Simple { id: 2 }, Shape::Point(3, 4),
+            Shape::Scalar(5), Shape::Nothing)) => {},
+        _ => return 15,
+    }
+    if let Err(_) = to_value(&(1u8, 2u8), &mut doc) { return 16; }
+    let bad: Result<Color<u8>, Error> = from_value(&doc);
+    match bad { Err(Error::Index) => tagged(), _ => 17 }
+}
+
+#[derive(Serialize, Deserialize)]
+#[ravel(tag = "type", content = "args", rename_all = "kebab-case")]
+enum Command<T> {
+    StartHere,
+    #[ravel(rename = "point", alias = "pos")]
+    Move(T, T),
+    #[ravel(other)]
+    Unknown,
+}
+
+#[derive(Serialize, Deserialize)]
+#[ravel(tag = "type")]
+enum Signal {
+    #[ravel(rename = "ready", alias = "ok")]
+    Ready,
+    #[ravel(other)]
+    Other,
+}
+
+fn tagged() -> u8 {
+    let mut doc = Document::<32, 128>::new();
+    let cmds = (Command::<u32>::StartHere, Command::Move(3u32, 4u32), Signal::Ready);
+    if let Err(_) = to_value(&cmds, &mut doc) { return 18; }
+    let copy: Result<(Command<u32>, Command<u32>, Signal), Error> = from_value(&doc);
+    match copy {
+        Ok((Command::StartHere, Command::Move(3, 4), Signal::Ready)) => {}, _ => return 19,
+    }
+    doc.clear();
+    if let Err(_) = doc.serialize_map() { return 20; }
+    if let Err(_) = doc.serialize_text("type") { return 21; }
+    if let Err(_) = doc.serialize_text("pos") { return 22; }
+    if let Err(_) = doc.serialize_text("args") { return 23; }
+    if let Err(_) = (2u8, 8u8).serialize(&mut doc) { return 24; }
+    if let Err(_) = doc.end() { return 25; }
+    let old: Result<Command<u8>, Error> = from_value(&doc);
+    match old { Ok(Command::Move(2, 8)) => {}, _ => return 26 }
+    let other: Result<Signal, Error> = from_value(&doc);
+    match other { Ok(Signal::Other) => {}, _ => return 27 }
+    let missing: Result<Command<bool>, Error> = from_value(&doc);
+    match missing { Err(Error::TypeMismatch) => 0, _ => 28 }
+}

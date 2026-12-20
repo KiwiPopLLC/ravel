@@ -25,18 +25,30 @@ Use `#[ravel(transparent)]` on a named one-field struct to encode just
 the inner value. It can be generic, as can a one-field tuple struct. A
 unit struct uses the null representation.
 
-Use one representation per enum. See [the shape tests](tests/shapes.rt).
+Tuple structs of two through sixteen fields serialize as fixed-length
+sequences. A one-field tuple struct stays transparent. Simple type
+parameters work on tuple structs and enums.
+
+Use one representation per enum. See [the shape tests](tests/shapes.rt)
+and [mixed generic variants](tests/enums.rt). External, internal and
+adjacent tags support `#[ravel(rename = "point", alias = "pos")]` on a
+variant. Only the canonical name is written. Put `rename_all` after
+`tag` and `content` when combining them. Use a single `#[ravel(other)]`
+unit variant on internally or adjacently tagged enums to handle unknown
+tags. A recognized tag with an invalid payload still fails.
 
 - `#[ravel(tag = "kind")]` supports unit and named variants. A variant
   `Move { x: 1 }` becomes `{"kind":"Move","x":1}`.
-- `#[ravel(tag = "type", content = "data")]` supports unit, newtype
+- `#[ravel(tag = "type", content = "data")]` supports unit, newtype, tuple
   and named variants in the same enum. A unit omits the content key.
   A named variant puts its fields in an object under that key.
   `Count(3)` becomes `{"type":"Count","data":3}`.
-- `#[ravel(untagged)]` supports newtype variants. The first variant that
-  decodes the input wins. If none match, decoding returns `UnknownVariant`.
-- An enum consisting of two-field tuple variants uses external tags and
-  a pair as the payload, for example `{"Point":[1,2]}`.
+- `#[ravel(untagged)]` supports null unit variants, newtypes, tuples and
+  named fields. The first variant that decodes the input wins. If none
+  match, decoding returns `UnknownVariant`.
+- The default external representation can mix all four shapes. A tuple
+  variant maps to an array under its name, for example `{"Point":[1,2]}`.
+  Tuple variants follow the sixteen-element tuple limit.
 
 Use `#[ravel(flatten)]` alone on a concrete named struct field to write
 its fields directly into the parent. The nested decoder sees the whole
