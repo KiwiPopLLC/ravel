@@ -244,9 +244,11 @@ mod growing;
 pub use growing::Growable;
 
 mod dynamic;
-pub use dynamic::{DynamicDocument, DynamicValue};
+pub use dynamic::{DynamicDocument, DynamicValue, DynamicChildren};
 mod standard;
 mod string;
 pub use string::String;
 mod dynamic_map;
 pub use dynamic_map::DynamicMap;
+mod borrowed;
+pub use borrowed::{Borrowed, BorrowedExt, BorrowDeserialize};

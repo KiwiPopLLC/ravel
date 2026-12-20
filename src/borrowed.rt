@@ -1,0 +1,99 @@
+#![dialect(Rust)]
+//! Borrow from a stable document, independently of the temporary cursor.
+use crate::{Deserialize, Deserializer, Error, Growable, Kind};
+
+pub trait Borrowed<'a>: Deserializer {
+    /// Exact number spelling or decoded UTF-8 string.
+    fn scalar_str(&self) -> Result<&'a str, Error>;
+    fn get_str(&self, key: &str) -> Result<Self, Error>;
+
+    fn borrow_str(&self) -> Result<&'a str, Error> {
+        match self.kind() { Kind::String => self.scalar_str(), _ => Err(Error::TypeMismatch) }
+    }
+
+}
+
+pub trait BorrowedExt<'a>: Borrowed<'a> {
+    fn decode_borrowed<T: BorrowDeserialize<'a>>(&self) -> Result<T, Error> {
+        T::borrow_deserialize(self)
+    }
+
+    fn borrow_field<T: BorrowDeserialize<'a>>(&self, key: &str) -> Result<T, Error> {
+        match self.get_str(key) {
+            Ok(v) => v.decode_borrowed(),
+            Err(Error::MissingKey) => T::missing(),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl<'a, D: Borrowed<'a>> BorrowedExt<'a> for D {}
+
+pub trait BorrowDeserialize<'a>: Drop {
+    fn missing() -> Result<Self, Error> { Err(Error::MissingKey) }
+    fn borrow_deserialize<D: Borrowed<'a>>(input: &D) -> Result<Self, Error>;
+}
+
+impl<'a> BorrowDeserialize<'a> for &'a str {
+    fn borrow_deserialize<D: Borrowed<'a>>(input: &D) -> Result<Self, Error> {
+        input.borrow_str()
+    }
+}
+
+impl<'a, T: BorrowDeserialize<'a>> BorrowDeserialize<'a> for Option<T> {
+    fn missing() -> Result<Self, Error> { Ok(None) }
+    fn borrow_deserialize<D: Borrowed<'a>>(input: &D) -> Result<Self, Error> {
+        if let Kind::Null = input.kind() { return Ok(None); }
+        match T::borrow_deserialize(input) { Ok(v) => Ok(Some(v)), Err(e) => Err(e) }
+    }
+}
+
+impl<'a, T: BorrowDeserialize<'a>> BorrowDeserialize<'a> for Growable<T> {
+    fn borrow_deserialize<D: Borrowed<'a>>(input: &D) -> Result<Self, Error> {
+        match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
+        let mut out = Growable::new();
+        let mut pos = 0usize;
+        while out.len() < input.len() {
+            let child = match input.next_item(&mut pos) { Ok(v) => v, Err(e) => return Err(e) };
+            let item = match T::borrow_deserialize(&child) {
+                Ok(v) => v, Err(e) => return Err(if input.detailed() { e.at_index(out.len()) } else { e }),
+            };
+            if let Err(e) = out.push(item) { return Err(e); }
+        }
+        Ok(out)
+    }
+}
+
+macro_rules! scalar {
+    ($($ty:ty),+) => {
+        $(impl<'a> BorrowDeserialize<'a> for $ty {
+            fn borrow_deserialize<D: Borrowed<'a>>(input: &D) -> Result<Self, Error> {
+                Deserialize::deserialize(input)
+            }
+        })+
+    };
+}
+scalar!(bool, char, u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize,
+        f32, f64, crate::String, crate::Text, crate::Decimal);
+
+/// Compare each key against earlier siblings, without a depth or key size bound.
+pub(crate) fn unique_keys<'a, D: Borrowed<'a>>(object: &D) -> Result<(), Error> {
+    let mut pos = 0usize;
+    let mut count = 0usize;
+    while count < object.len() {
+        let (key, _) = match object.next_pair(&mut pos) { Ok(v) => v, Err(e) => return Err(e) };
+        let name = match key.borrow_str() { Ok(s) => s, Err(e) => return Err(e) };
+        let mut earlier = 0usize;
+        let mut i = 0usize;
+        while i < count {
+            let (other, _) = match object.next_pair(&mut earlier) { Ok(v) => v, Err(e) => return Err(e) };
+            if other.len() == name.len() {
+                let s = match other.borrow_str() { Ok(s) => s, Err(e) => return Err(e) };
+                if crate::dynamic_map::same(s.as_bytes(), name.as_bytes()) { return Err(Error::DuplicateKey); }
+            }
+            i += 1;
+        }
+        count += 1;
+    }
+    Ok(())
+}

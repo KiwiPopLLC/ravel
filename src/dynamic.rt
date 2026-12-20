@@ -21,7 +21,7 @@ impl DynamicDocument {
 
     pub fn root(&self) -> Result<DynamicValue<'_>, Error> {
         if self.parent != ROOT || self.nodes.len() == 0 { return Err(Error::Unbalanced); }
-        Ok(DynamicValue { nodes: self.nodes.as_slice(), bytes: self.bytes.as_slice(), index: 0 })
+        Ok(DynamicValue { nodes: self.nodes.as_slice(), bytes: self.bytes.as_slice(), index: 0, detailed: false })
     }
 
     fn append(&mut self, kind: Kind, start: usize, len: usize) -> Result<(), Error> {
@@ -112,11 +112,11 @@ impl Serializer for DynamicDocument {
 }
 
 #[derive(Clone, Copy)]
-pub struct DynamicValue<'a> { nodes: &'a [Node], bytes: &'a [u8], index: usize }
+pub struct DynamicValue<'a> { nodes: &'a [Node], bytes: &'a [u8], index: usize, detailed: bool }
 
 impl<'a> DynamicValue<'a> {
     fn node(&self) -> Node { self.nodes[self.index] }
-    fn at(&self, index: usize) -> Self { DynamicValue { nodes: self.nodes, bytes: self.bytes, index } }
+    fn at(&self, index: usize) -> Self { DynamicValue { nodes: self.nodes, bytes: self.bytes, index, detailed: self.detailed } }
     pub fn decode<T: Deserialize>(&self) -> Result<T, Error> { T::deserialize(self) }
     pub fn is_null(&self) -> bool { match self.node().kind { Kind::Null => true, _ => false } }
     pub fn is_boolean(&self) -> bool { match self.node().kind { Kind::Bool => true, _ => false } }
@@ -158,6 +158,7 @@ impl<'a> DynamicValue<'a> {
 }
 
 impl<'a> Deserializer for DynamicValue<'a> {
+    fn detailed(&self) -> bool { self.detailed }
     fn replay<S: Serializer>(&self, s: &mut S) -> Result<(), Error> { self.serialize(s) }
     fn kind(&self) -> Kind { self.node().kind }
     fn len(&self) -> usize {
@@ -199,18 +200,7 @@ impl<'a> Deserializer for DynamicValue<'a> {
     fn get<const N: usize>(&self, key: &[u8; N], len: usize) -> Result<Self, Error> {
         match self.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
         if len > N { return Err(Error::Capacity); }
-        let mut pos = 0usize;
-        let mut found = ROOT;
-        while pos < self.node().after - self.index - 2 {
-            let (k, v) = match self.next_pair(&mut pos) { Ok(pair) => pair, Err(e) => return Err(e) };
-            if k.len() == len {
-                let mut i = 0usize;
-                while i < len && key[i] == k.bytes[k.node().start + i] { i += 1; }
-                if i == len { found = v.index; }
-            }
-        }
-        if found == ROOT { return Err(Error::MissingKey); }
-        Ok(self.at(found))
+        self.get_bytes(key, len)
     }
     fn copy_to<const N: usize>(&self, out: &mut [u8; N]) -> Result<usize, Error> {
         if !self.is_number() && !self.is_string() { return Err(Error::TypeMismatch); }
@@ -272,5 +262,87 @@ impl Deserialize for DynamicDocument {
         if let Err(e) = input.replay(&mut doc) { return Err(e); }
         if let Err(e) = doc.root() { return Err(e); }
         Ok(doc)
+    }
+}
+
+impl<'a> DynamicValue<'a> {
+    fn get_bytes(&self, key: &[u8], len: usize) -> Result<Self, Error> {
+        if !self.is_object() { return Err(Error::TypeMismatch); }
+        let mut pos = 0usize;
+        let mut found = ROOT;
+        while pos < self.node().after - self.index - 2 {
+            let (k, v) = match self.next_pair(&mut pos) { Ok(pair) => pair, Err(e) => return Err(e) };
+            if k.len() == len {
+                let mut i = 0usize;
+                while i < len && key[i] == k.bytes[k.node().start + i] { i += 1; }
+                if i == len { found = v.index; }
+            }
+        }
+        if found == ROOT { return Err(Error::MissingKey); }
+        Ok(self.at(found))
+    }
+
+    /// Check every object in this subtree, including ignored fields.
+    pub fn validate_unique(&self) -> Result<(), Error> {
+        let mut i = self.index;
+        while i < self.node().after {
+            let object = self.at(i);
+            if object.is_object() {
+                if let Err(e) = crate::borrowed::unique_keys(&object) { return Err(e); }
+            }
+            i += 1;
+        }
+        Ok(())
+    }
+}
+
+impl<'a> crate::Borrowed<'a> for DynamicValue<'a> {
+    fn scalar_str(&self) -> Result<&'a str, Error> { self.scalar_str() }
+    fn get_str(&self, key: &str) -> Result<Self, Error> { self.get_bytes(key.as_bytes(), key.len()) }
+}
+
+impl DynamicDocument {
+    pub fn decode_detailed<T: Deserialize>(&self) -> Result<T, Error> {
+        let mut value = match self.root() { Ok(v) => v, Err(e) => return Err(e) };
+        value.detailed = true;
+        value.decode()
+    }
+}
+
+pub struct DynamicChildren<'a> { parent: DynamicValue<'a>, pos: usize }
+
+impl<'a> DynamicValue<'a> {
+    pub fn children(&self) -> Result<DynamicChildren<'a>, Error> {
+        if !self.is_array() && !self.is_object() { return Err(Error::TypeMismatch); }
+        Ok(DynamicChildren { parent: *self, pos: 0 })
+    }
+
+    pub fn as_array(&self) -> Result<DynamicChildren<'a>, Error> {
+        if !self.is_array() { return Err(Error::TypeMismatch); }
+        self.children()
+    }
+
+    pub fn as_object(&self) -> Result<DynamicChildren<'a>, Error> {
+        if !self.is_object() { return Err(Error::TypeMismatch); }
+        self.children()
+    }
+
+    pub fn lookup<const N: usize>(&self, key: &[u8; N]) -> Result<crate::Optional<Self>, Error> {
+        match self.get(key, N) {
+            Ok(value) => Ok(crate::Optional::Some(value)),
+            Err(Error::MissingKey) => Ok(crate::Optional::None),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+impl<'a> DynamicChildren<'a> {
+    pub fn has_next(&self) -> bool { self.pos < self.parent.node().after - self.parent.index - 2 }
+    pub fn next(&mut self) -> Result<DynamicValue<'a>, Error> { self.parent.advance(&mut self.pos) }
+    pub fn next_entry(&mut self) -> Result<(DynamicValue<'a>, DynamicValue<'a>), Error> {
+        self.parent.next_pair(&mut self.pos)
+    }
+    pub fn next_as<T: Deserialize>(&mut self) -> Result<T, Error> {
+        match self.next() { Ok(v) => v.decode(), Err(e) => Err(e) }
     }
 }

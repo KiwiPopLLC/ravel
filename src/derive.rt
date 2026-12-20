@@ -4,6 +4,11 @@
 #[macro_export]
 #[macro_derive(attributes(ravel))]
 macro_rules! Serialize {
+    derive() ($(#[ravel($($ctl:tt)*)])? $vis:vis struct $name:ident<$lt:lifetime> {
+        $($(#[ravel($($option:tt)*)])? $fv:vis $field:ident: $ty:ty),* $(,)?
+    }) => {
+        $crate::record!(@write_impl [$($($ctl)*)?] $name [<$lt>] [<$lt>] $(($field: $ty) [$($($option)*)?])*);
+    };
     derive() (#[ravel(transparent)] $vis:vis struct $name:ident $(<$($param:ident),+>)? {
         $fv:vis $field:ident: $ty:ty $(,)?
     }) => {
@@ -471,14 +476,17 @@ macro_rules! record {
     (@option $s:ident, skip $(= $expr:expr)?) => { $s.skip = true };
 
     (@serialize [$($ctl:tt)*] $name:ident $(<$($param:ident),+>)? $(($field:ident: $ty:ty) [$($opt:tt)*])*) => {
-        impl $(<$($param: $crate::Serialize),+>)? $crate::Serialize for $name $(<$($param),+>)? {
+        $crate::record!(@write_impl [$($ctl)*] $name [$(<$($param: $crate::Serialize),+>)?] [$(<$($param),+>)?] $(($field: $ty) [$($opt)*])*);
+    };
+    (@write_impl [$($ctl:tt)*] $name:ident [$($bounds:tt)*] [$($args:tt)*] $(($field:ident: $ty:ty) [$($opt:tt)*])*) => {
+        impl $($bounds)* $crate::Serialize for $name $($args)* {
             fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
                 $crate::record!(@try out.serialize_struct());
                 $crate::record!(@try $crate::SerializeFields::serialize_fields(self, out));
                 out.end()
             }
         }
-        impl $(<$($param: $crate::Serialize),+>)? $crate::SerializeFields for $name $(<$($param),+>)? {
+        impl $($bounds)* $crate::SerializeFields for $name $($args)* {
             fn serialize_fields<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
                 let names = $crate::record!(@names $($ctl)*);
                 $($crate::record!(@write names, out, self, $field; $($opt)*);)*
@@ -636,4 +644,25 @@ macro_rules! record {
         }
         (bytes, len)
     }};
+}
+
+#[macro_export]
+#[macro_derive(attributes(ravel))]
+macro_rules! BorrowDeserialize {
+    derive() ($vis:vis struct $name:ident<$lt:lifetime> {
+        $($(#[ravel(rename = $rename:literal)])? $fv:vis $field:ident: $ty:ty),* $(,)?
+    }) => {
+        impl<$lt> $crate::BorrowDeserialize<$lt> for $name<$lt> {
+            fn borrow_deserialize<D: $crate::Borrowed<$lt>>(input: &D) -> Result<Self, $crate::Error> {
+                match input.kind() { $crate::Kind::Object => {}, _ => return Err($crate::Error::TypeMismatch) }
+                Ok($name {
+                    $($field: $crate::record!(@try $crate::BorrowedExt::borrow_field::<$ty>(input,
+                        $crate::BorrowDeserialize!(@name $field $($rename)?)
+                    )),)*
+                })
+            }
+        }
+    };
+    (@name $field:ident $rename:literal) => { $rename };
+    (@name $field:ident) => { core::stringify!($field) };
 }

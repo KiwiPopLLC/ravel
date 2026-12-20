@@ -1,0 +1,85 @@
+#![dialect(Rust)]
+use ravel::{Borrowed, BorrowedExt, BorrowDeserialize, Deserializer, Document, DynamicDocument, Error, Growable, Serializer};
+
+#[derive(ravel::Serialize, BorrowDeserialize)]
+struct Entry<'a> {
+    #[ravel(rename = "words")]
+    names: Growable<&'a str>,
+    count: u32,
+    comment: Option<&'a str>,
+}
+
+fn write<S: Serializer>(s: &mut S) -> Result<(), Error> {
+    s.serialize_map()?;
+    s.serialize_text("words")?;
+    s.serialize_seq()?;
+    s.serialize_str(&[65u8; 300], 300)?;
+    s.serialize_text("猫")?;
+    s.end()?;
+    s.serialize_text("count")?;
+    s.serialize_number(b"2", 1)?;
+    s.end()
+}
+
+fn check<'a, D: Borrowed<'a>>(root: D) -> u8 {
+    let entry = match root.decode_borrowed::<Entry<'a>>() { Ok(v) => v, Err(_) => return 1 };
+    if entry.count != 2 || entry.names.len() != 2 { return 2; }
+    if entry.names.as_slice()[0].len() != 300 || entry.names.as_slice()[1] != "猫" { return 3; }
+    if let Some(_) = entry.comment { return 4; }
+    let mut dest = Document::<16, 512>::new();
+    if let Err(_) = ravel::to_value(&entry, &mut dest) { return 27; }
+    let count = match root.get_str("count") { Ok(v) => v, Err(_) => return 5 };
+    match count.borrow_str() { Err(Error::TypeMismatch) => {}, _ => return 6 }
+    match count.scalar_str() { Ok("2") => {}, _ => return 7 }
+    0
+}
+
+pub fn run() -> u8 {
+    let code = errors();
+    if code != 0 { return code; }
+    let mut fixed = Document::<16, 512>::new();
+    let mut doc = DynamicDocument::new();
+    if let Err(_) = write(&mut fixed) { return 8; }
+    if let Err(_) = write(&mut doc) { return 9; }
+    let a = match fixed.root() { Ok(v) => v, Err(_) => return 10 };
+    let b = match doc.root() { Ok(v) => v, Err(_) => return 11 };
+    let code = check(a);
+    if code != 0 { return code; }
+    let code = check(b);
+    if code != 0 { return code + 11; }
+    if let Err(_) = b.validate_unique() { return 19; }
+    let mut it = match b.as_object() { Ok(it) => it, Err(_) => return 20 };
+    let (_, names) = match it.next_entry() { Ok(pair) => pair, Err(_) => return 21 };
+    if !it.has_next() || names.len() != 2 { return 22; }
+    match it.next_entry() { Ok((_, n)) => if !n.is_number() { return 23; }, _ => return 24 }
+    if it.has_next() { return 25; }
+    match it.next() { Err(Error::Index) => {}, _ => return 26 }
+    0
+}
+
+fn duplicates<S: Serializer>(s: &mut S) -> Result<(), Error> {
+    s.serialize_seq()?;
+    s.serialize_map()?;
+    s.serialize_str(&[120u8; 150], 150)?;
+    s.serialize_unit()?;
+    s.serialize_str(&[120u8; 150], 150)?;
+    s.serialize_bool(true)?;
+    s.end()?;
+    s.end()
+}
+
+pub fn errors() -> u8 {
+    let mut doc = DynamicDocument::new();
+    if let Err(_) = duplicates(&mut doc) { return 28; }
+    let root = match doc.root() { Ok(v) => v, Err(_) => return 29 };
+    match root.validate_unique() { Err(Error::DuplicateKey) => {}, _ => return 30 }
+    match doc.decode_detailed::<Growable<bool>>() {
+        Err(Error::AtIndex(0, ravel::Problem::TypeMismatch)) => {}, _ => return 31,
+    }
+    match root.decode::<Growable<bool>>() { Err(Error::TypeMismatch) => {}, _ => return 32 }
+    let child = match root.get_index(0) { Ok(v) => v, Err(_) => return 33 };
+    let (k, _) = match child.get_entry(0) { Ok(v) => v, Err(_) => return 34 };
+    let key = match k.borrow_str() { Ok(v) => v, Err(_) => return 35 };
+    let v = match child.get_str(key) { Ok(v) => v, Err(_) => return 36 };
+    match v.as_bool() { Ok(true) => 0, _ => 37 }
+}
