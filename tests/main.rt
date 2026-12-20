@@ -1,4 +1,5 @@
 #![dialect(Rust)]
+mod maps;
 mod parity;
 mod floats;
 mod wide;
@@ -9,6 +10,8 @@ mod tree;
 use ravel::{Decode, Encode, Error, List, Object, Record, Text, Token, Value};
 
 fn main() -> u8 {
+    let maps_code = maps::run();
+    if maps_code != 0 { return maps_code; }
     let parity_code = parity::run();
     if parity_code != 0 { return parity_code; }
     let code = floats::run();

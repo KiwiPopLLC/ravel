@@ -26,6 +26,33 @@ impl<T> Growable<T> {
     pub fn new() -> Self { Growable { data: core::ptr::null_mut(), bytes: 0, len: 0 } }
     pub fn len(&self) -> usize { self.len }
 
+    pub fn is_empty(&self) -> bool { self.len == 0 }
+
+    pub fn pop(&mut self) -> Result<T, Error> {
+        if self.len == 0 { return Err(Error::Index); }
+        self.len -= 1;
+        // The last slot was initialized. Its ownership now leaves the
+        // prefix, so neither a subsequent push nor Drop will drop it again.
+        Ok(unsafe { operations::load(self.data.add(self.len)) })
+    }
+
+    pub fn clear(&mut self) {
+        while self.len != 0 { let _ = self.pop(); }
+    }
+
+    /// Move later elements down one slot, retaining their order.
+    pub fn remove(&mut self, index: usize) -> Result<T, Error> {
+        if index >= self.len { return Err(Error::Index); }
+        let mut carry = match self.pop() { Ok(v) => v, Err(e) => return Err(e) };
+        let mut i = self.len;
+        while i > index {
+            i -= 1;
+            let slot = match self.get_mut(i) { Ok(v) => v, Err(e) => return Err(e) };
+            carry = core::mem::replace(slot, carry);
+        }
+        Ok(carry)
+    }
+
     pub fn get(&self, index: usize) -> Result<&T, Error> {
         if index >= self.len { return Err(Error::Index); }
         // Only initialized slots can be borrowed. Growth requires exclusive access.

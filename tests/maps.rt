@@ -1,0 +1,31 @@
+#![dialect(Rust)]
+use ravel::{DynamicMap, DynamicDocument, Error, Growable, Serialize, String};
+
+pub fn run() -> u8 {
+    let mut map = DynamicMap::<i32>::new();
+    if let Err(_) = map.set("", 1) { return 221; }
+    if let Err(_) = map.set("two", 2) { return 222; }
+    if let Err(_) = map.set("三", 3) { return 223; }
+    if let Err(_) = map.set("four", 4) { return 224; }
+    let key = match String::from_str("two") { Ok(v) => v, _ => return 225 };
+    match map.insert(key, 5) { Err(Error::DuplicateKey) => {}, _ => return 226 }
+    match map.remove("two") { Ok(2) => {}, _ => return 227 }
+    match map.remove("two") { Err(Error::MissingKey) => {}, _ => return 228 }
+    match map.entry(1) { Ok(v) => if v.1 != 3 { return 229; }, _ => return 230 }
+    if let Err(_) = map.set("三", 13) { return 231; }
+    match map.get_mut("") { Ok(n) => *n = 6, _ => return 232 }
+    let mut doc = DynamicDocument::new();
+    if let Err(_) = map.serialize(&mut doc) { return 233; }
+    map.clear();
+    if !map.is_empty() { return 234; }
+    let root = match doc.root() { Ok(r) => r, _ => return 235 };
+    let copy: DynamicMap<i32> = match root.decode() { Ok(m) => m, _ => return 236 };
+    if copy.len() != 3 || !copy.contains_key("four") { return 237; }
+    if copy.as_slice()[1].1 != 13 || copy.as_slice()[0].1 != 6 { return 238; }
+    let mut list = Growable::<DynamicMap<i32>>::new();
+    if let Err(_) = list.push(copy) { return 239; }
+    if let Ok(_) = list.remove(1) { return 240; }
+    let m = match list.pop() { Ok(v) => v, _ => return 241 };
+    if let Ok(_) = list.pop() { return 242; }
+    match m.get("三") { Ok(v) => if *v == 13 { 0 } else { 243 }, _ => 244 }
+}
