@@ -118,6 +118,16 @@ impl<'a> DynamicValue<'a> {
     fn node(&self) -> Node { self.nodes[self.index] }
     fn at(&self, index: usize) -> Self { DynamicValue { nodes: self.nodes, bytes: self.bytes, index, detailed: self.detailed } }
     pub fn decode<T: Deserialize>(&self) -> Result<T, Error> { T::deserialize(self) }
+    pub fn as_null(&self) -> Result<(), Error> {
+        if self.is_null() { Ok(()) } else { Err(Error::TypeMismatch) }
+    }
+    pub fn is_f64(&self) -> bool {
+        if !self.is_number() { return false; }
+        match self.scalar_str() {
+            Ok(s) => crate::exact::floating(s.as_bytes()) && self.as_f64().is_ok(),
+            Err(_) => false,
+        }
+    }
     pub fn is_null(&self) -> bool { match self.node().kind { Kind::Null => true, _ => false } }
     pub fn is_boolean(&self) -> bool { match self.node().kind { Kind::Bool => true, _ => false } }
     pub fn is_array(&self) -> bool { match self.node().kind { Kind::Array => true, _ => false } }
@@ -221,6 +231,10 @@ impl<'a> Deserializer for DynamicValue<'a> {
         if !self.is_string() { return Err(Error::TypeMismatch); }
         let mut buf = [0u8; 128];
         match self.copy_to(&mut buf) { Ok(n) => Text::from_bytes(&buf, n), Err(e) => Err(e) }
+    }
+    fn as_exact_number(&self) -> Result<crate::ExactNumber, Error> {
+        if !self.is_number() { return Err(Error::TypeMismatch); }
+        crate::ExactNumber::from_str(self.scalar_str()?)
     }
     fn as_f32(&self) -> Result<f32, Error> {
         let node = self.node();

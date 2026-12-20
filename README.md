@@ -219,6 +219,16 @@ The standard core implements `to_bits` and `from_bits` for both float types.
 
 ### Exact decimals
 
+Use `ExactNumber` for an owned numeric field with growing storage.
+`from_str` and `from_bytes` require one complete decimal token without
+outer whitespace. Both tree types implement `as_exact_number` directly.
+Other deserializers default to the bounded `Decimal` representation.
+Serializers should implement `serialize_number_slice` for long output.
+Integer and float conversions are checked separately from storage.
+`is_f64` requires a fraction or exponent and a finite binary64 conversion.
+Both views provide `as_null` to require an explicit null. See the
+[exact number tests](tests/exact.rt).
+
 `Decimal` owns up to 128 bytes of validated base-ten notation. Construct
 one with `Decimal::from_str(b"-2.050E+01")`, `from_slice(bytes, len)`,
 `from_i64`, `from_u64`, `from_i128` or `from_u128`. The type implements both serialization traits.
