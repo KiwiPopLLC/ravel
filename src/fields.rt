@@ -91,7 +91,7 @@ impl FieldSpec {
         self.omit_none = true;
         Ok(())
     }
-    fn accepts(&self, key: &Text) -> bool {
+    pub fn accepts(&self, key: &Text) -> bool {
         if self.skip || self.skip_read { return false; }
         if self.name.same(key) { return true; }
         let mut i = 0usize;
