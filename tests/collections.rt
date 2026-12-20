@@ -1,0 +1,32 @@
+#![dialect(Rust)]
+use ravel::{Deserializer, DynamicDocument, DynamicSet, Error, Serialize, Serializer, String};
+
+pub fn run() -> u8 {
+    let names = ["red", "blue", "red", "green"];
+    let input: &[&str] = &names[..];
+    let mut doc = DynamicDocument::new();
+    if let Err(_) = input.serialize(&mut doc) { return 1; }
+    let root = match doc.root() { Ok(v) => v, Err(_) => return 2 };
+    let mut set = match root.decode::<DynamicSet<String>>() { Ok(v) => v, Err(_) => return 3 };
+    if set.len() != 3 { return 4; }
+    let blue = match String::from_str("blue") { Ok(v) => v, Err(_) => return 5 };
+    match set.remove(&blue) { Ok(true) => {}, _ => return 6 }
+    match set.remove(&blue) { Ok(false) => {}, _ => return 7 }
+    match set.as_slice()[1].as_str() { Ok("green") => {}, _ => return 8 }
+    let mut copy = DynamicDocument::new();
+    if let Err(_) = set.serialize(&mut copy) { return 9; }
+    let view = match copy.root() { Ok(v) => v, Err(_) => return 10 };
+    if view.len() != 2 { return 11; }
+    let mut token = [b'0'; 4096];
+    token[0] = b'1';
+    token[1] = b'.';
+    token[2] = b'5';
+    let mut number = DynamicDocument::new();
+    if let Err(_) = number.serialize_number_slice(&token) { return 12; }
+    let n = match number.root() { Ok(n) => n, Err(_) => return 13 };
+    match n.as_f64() { Ok(v) => if v != 1.5 { return 14; }, Err(_) => return 15 }
+    match n.as_f32() { Ok(v) => if v != 1.5 { return 16; }, Err(_) => return 17 }
+    match n.as_i128() { Err(Error::Number) => {}, _ => return 18 }
+    match n.as_number() { Err(Error::Capacity) => {}, _ => return 19 }
+    0
+}

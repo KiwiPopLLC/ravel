@@ -46,9 +46,10 @@ pub fn scan_number(bytes: &[u8], start: usize, end: usize) -> Result<usize, usiz
     Ok(i)
 }
 
-pub(crate) fn magnitude<const N: usize>(
-    bytes: &[u8; N], start: usize, end: usize, limit: u64,
+pub(crate) fn magnitude(
+    bytes: &[u8], start: usize, end: usize, limit: u64,
 ) -> Result<u64, Error> {
+    if start >= end || end > bytes.len() { return Err(Error::Number); }
     let mut i = start;
     let mut n = 0u64;
     while i < end {
@@ -69,8 +70,8 @@ pub(crate) fn decimal(out: &mut [u8; 20], at: usize, n: u64) -> usize {
     i + 1
 }
 
-pub(crate) fn signed<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> Result<i64, Error> {
-    if start >= end || end > N { return Err(Error::Number); }
+pub(crate) fn signed(bytes: &[u8], start: usize, end: usize) -> Result<i64, Error> {
+    if start >= end || end > bytes.len() { return Err(Error::Number); }
     let negative = bytes[start] == b'-';
     let limit = if negative { 9223372036854775808u64 } else { 9223372036854775807u64 };
     let from = if negative { start + 1 } else { start };
@@ -88,10 +89,10 @@ pub(crate) const U128_MAX: u128 = 340282366920938463463374607431768211455;
 const I128_MAX: i128 = 170141183460469231731687303715884105727;
 
 // Check before multiplying, including the last digit of the largest value.
-pub(crate) fn wide<const N: usize>(
-    bytes: &[u8; N], start: usize, end: usize, limit: u128,
+pub(crate) fn wide(
+    bytes: &[u8], start: usize, end: usize, limit: u128,
 ) -> Result<u128, Error> {
-    if start >= end || end > N { return Err(Error::Number); }
+    if start >= end || end > bytes.len() { return Err(Error::Number); }
     let high = limit / 10;
     let last = (limit % 10) as u8;
     let mut i = start;
@@ -107,10 +108,10 @@ pub(crate) fn wide<const N: usize>(
     Ok(n)
 }
 
-pub(crate) fn signed_wide<const N: usize>(
-    bytes: &[u8; N], start: usize, end: usize,
+pub(crate) fn signed_wide(
+    bytes: &[u8], start: usize, end: usize,
 ) -> Result<i128, Error> {
-    if start >= end || end > N { return Err(Error::Number); }
+    if start >= end || end > bytes.len() { return Err(Error::Number); }
     let min_magnitude = I128_MAX as u128 + 1;
     let neg = bytes[start] == b'-';
     let from = if neg { start + 1 } else { start };

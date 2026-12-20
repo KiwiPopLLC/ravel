@@ -144,3 +144,15 @@ impl<T> Growable<T> {
         unsafe { core::slice::from_raw_parts(self.data, self.len) }
     }
 }
+
+impl<'a, T: Serialize> Serialize for &'a [T] {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
+        s.serialize_seq()?;
+        let mut i = 0usize;
+        while i < self.len() {
+            s.serialize_element(&self[i])?;
+            i += 1;
+        }
+        s.end()
+    }
+}

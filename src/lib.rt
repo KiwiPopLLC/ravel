@@ -252,3 +252,5 @@ mod dynamic_map;
 pub use dynamic_map::DynamicMap;
 mod borrowed;
 pub use borrowed::{Borrowed, BorrowedExt, BorrowDeserialize};
+mod dynamic_set;
+pub use dynamic_set::DynamicSet;

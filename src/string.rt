@@ -51,3 +51,9 @@ impl Deserialize for String {
 pub(crate) fn from_text(input: &crate::Text) -> Result<String, Error> {
     String::from_utf8(&input.bytes()[..input.len()])
 }
+
+impl PartialEq for String {
+    fn eq(&self, other: &Self) -> bool {
+        crate::dynamic_map::same(self.as_bytes(), other.as_bytes())
+    }
+}

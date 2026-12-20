@@ -1,0 +1,63 @@
+#![dialect(Rust)]
+//! Stable insertion order, with linear membership tests and no hash requirement.
+use crate::{Deserialize, Deserializer, Error, Growable, Kind, Serialize, Serializer};
+
+pub struct DynamicSet<T> { items: Growable<T> }
+
+impl<T> Default for DynamicSet<T> {
+    fn default() -> Self { Self::new() }
+}
+
+impl<T> DynamicSet<T> {
+    pub fn new() -> Self { DynamicSet { items: Growable::new() } }
+    pub fn len(&self) -> usize { self.items.len() }
+    pub fn is_empty(&self) -> bool { self.items.is_empty() }
+    pub fn as_slice(&self) -> &[T] { self.items.as_slice() }
+    pub fn clear(&mut self) { self.items.clear(); }
+}
+
+impl<T: PartialEq> DynamicSet<T> {
+    fn find(&self, item: &T) -> usize {
+        let items = self.as_slice();
+        let mut i = 0usize;
+        while i < items.len() {
+            if items[i].eq(item) { return i; }
+            i += 1;
+        }
+        items.len()
+    }
+    pub fn contains(&self, item: &T) -> bool { self.find(item) != self.len() }
+    pub fn insert(&mut self, item: T) -> Result<bool, Error> {
+        if self.contains(&item) { return Ok(false); }
+        self.items.push(item)?;
+        Ok(true)
+    }
+    pub fn remove(&mut self, item: &T) -> Result<bool, Error> {
+        let i = self.find(item);
+        if i == self.len() { return Ok(false); }
+        self.items.remove(i)?;
+        Ok(true)
+    }
+}
+
+impl<T: Serialize> Serialize for DynamicSet<T> {
+    fn serialize<S: Serializer>(&self, s: &mut S) -> Result<(), Error> { self.items.serialize(s) }
+}
+
+impl<T: Deserialize + PartialEq> Deserialize for DynamicSet<T> {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
+        let mut result = Self::new();
+        let mut pos = 0usize;
+        let mut i = 0usize;
+        while i < input.len() {
+            let child = input.next_item(&mut pos)?;
+            let item = match T::deserialize(&child) {
+                Ok(v) => v, Err(e) => return Err(if input.detailed() { e.at_index(i) } else { e }),
+            };
+            result.insert(item)?;
+            i += 1;
+        }
+        Ok(result)
+    }
+}

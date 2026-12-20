@@ -199,6 +199,14 @@ zeros, exponent signs and values larger than a machine integer.
 of an integer without converting through floating point. Borrowed document
 numbers remain limited by the document's byte capacity.
 
+## Growable sets and borrowed slices
+
+`DynamicSet<T>` needs only `PartialEq` for membership. The first occurrence
+wins on decode and elements serialize in insertion order. Membership and
+removal take linear time. Use `as_slice()` for read access. Serialize a
+borrowed `&[T]` directly as a sequence without copying it into a collection.
+See [collection tests](tests/collections.rt).
+
 ## Grow a tree
 
 Use `DynamicDocument::new()` as a serializer to grow node and scalar storage
@@ -212,7 +220,9 @@ order. Fixed `Document` keeps its existing ambiguity checks.
 number token from the document without copying into a fixed buffer. Use
 `is_null`, `is_boolean`, `is_array`, `is_object`, `is_string` and `is_number`
 to inspect shape. The signed and unsigned 64- and 128-bit predicates check
-integer conversion. `as_number()` decodes a bounded `Decimal`.
+integer conversion. Integer and floating-point reads operate directly on
+token bytes from either document. Floating-point parsing accepts tokens up
+to one billion bytes. `as_number()` decodes a bounded `Decimal` (128 bytes).
 
 `DynamicDocument` implements both traits and can serve as an owned field
 in a derived record. Decoding uses the source format's subtree replay.
