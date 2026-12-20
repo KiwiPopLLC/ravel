@@ -72,6 +72,13 @@ impl<T> DynamicMap<T> {
 }
 
 impl<T: Serialize> SerializeFields for DynamicMap<T> {
+    fn check_tag(&self, tag: &crate::Text) -> Result<(), Error> {
+        let bytes = tag.bytes();
+        let n = tag.len();
+        if n > 128 { return Err(Error::Capacity); }
+        if self.find(&bytes[..n]) != self.len() { return Err(Error::InvalidSchema); }
+        Ok(())
+    }
     fn serialize_fields<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
         let mut i = 0usize;
         while i < self.len() {
@@ -95,6 +102,10 @@ impl<T: Serialize> Serialize for DynamicMap<T> {
 impl<T: Deserialize> Deserialize for DynamicMap<T> {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
         Self::deserialize_flattened(input, &[])
+    }
+
+    fn deserialize_tagged<D: Deserializer>(input: &D, tag: crate::Text) -> Result<Self, Error> {
+        Self::deserialize_flattened(input, &[crate::FieldSpec::new(tag)])
     }
 
     fn deserialize_flattened<D: Deserializer, const F: usize>(

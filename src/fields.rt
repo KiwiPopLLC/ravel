@@ -142,6 +142,21 @@ impl<D, const N: usize> Fields<D, N> {
 pub fn read_fields<D: Deserializer, const N: usize>(
     input: &D, specs: &[FieldSpec; N], strict: bool,
 ) -> Result<Fields<D, N>, Error> {
+    read_record(input, specs, strict, None)
+}
+
+pub fn read_record<D: Deserializer, const N: usize>(
+    input: &D, specs: &[FieldSpec; N], strict: bool, reserved: Option<Text>,
+) -> Result<Fields<D, N>, Error> {
+    if let Some(tag) = &reserved {
+        let mut i = 0usize;
+        while i < N {
+            if specs[i].accepts(tag) || (!specs[i].skip && !specs[i].skip_write && specs[i].output_name().same(tag)) {
+                return Err(Error::InvalidSchema);
+            }
+            i += 1;
+        }
+    }
     match input.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
     let mut result = Fields { slots: core::array::from_fn(|_| None), next: 0 };
     let mut pos = 0usize;
@@ -154,6 +169,9 @@ pub fn read_fields<D: Deserializer, const N: usize>(
             Err(Error::Capacity) if !strict => continue,
             Err(e) => return Err(e),
         };
+        if let Some(tag) = &reserved {
+            if tag.same(&name) { continue; }
+        }
         let mut j = 0usize;
         let mut found = N;
         while j < N {

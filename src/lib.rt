@@ -234,7 +234,7 @@ mod collections;
 pub use collections::{Sequence, Map};
 mod derive;
 mod fields;
-pub use fields::{Names, FieldSpec, Fields, read_fields};
+pub use fields::{Names, FieldSpec, Fields, read_fields, read_record};
 mod owned;
 pub use owned::{OwnedValue, StringBuf, Set};
 

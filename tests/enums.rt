@@ -151,5 +151,46 @@ fn options() -> u8 {
     if let Err(_) = extra.serialize(&mut doc) { return 44; }
     if let Err(_) = doc.end() { return 45; }
     let out: Result<Wire, Error> = from_value(&doc);
-    match out { Err(Error::UnknownField(_)) => 0, _ => 46 }
+    match out { Err(Error::UnknownField(_)) => wrapped(), _ => 46 }
+}
+
+#[derive(Serialize, Deserialize)]
+#[ravel(deny_unknown_fields)]
+struct AddRecord { #[ravel(alias = "oldId")] id: u32 }
+
+#[derive(Serialize, Deserialize)]
+struct Conflict { #[ravel(alias = "kind")] id: u32 }
+
+#[derive(Serialize, Deserialize)]
+#[ravel(tag = "kind")]
+enum Wrapped {
+    Add(AddRecord),
+    Conflict(Conflict),
+    Values(ravel::Map<u32, 2>),
+    Clear,
+}
+
+fn wrapped() -> u8 {
+    let mut doc = Document::<16, 128>::new();
+    if let Err(_) = to_value(&Wrapped::Add(AddRecord { id: 3 }), &mut doc) { return 47; }
+    let root = match doc.root() { Ok(v) => v, _ => return 48 };
+    if root.len() != 2 { return 49; }
+    match root.decode::<Wrapped>() {
+        Ok(Wrapped::Add(AddRecord { id: 3 })) => {}, _ => return 50,
+    }
+    match to_value(&Wrapped::Conflict(Conflict { id: 2 }), &mut doc) {
+        Err(Error::InvalidSchema) => {}, _ => return 51,
+    }
+    let mut map = ravel::Map::<u32, 2>::new();
+    let key = match ravel::Text::from_bytes(b"id", 2) { Ok(k) => k, _ => return 52 };
+    if let Err(_) = map.insert(key, 99) { return 53; }
+    if let Err(_) = to_value(&Wrapped::Values(map), &mut doc) { return 54; }
+    let value: Result<Wrapped, Error> = from_value(&doc);
+    match value {
+        Ok(Wrapped::Values(items)) => if items.len() != 1 { return 55; },
+        _ => return 56,
+    }
+    let key = match ravel::Text::from_bytes(b"kind", 4) { Ok(k) => k, _ => return 57 };
+    if let Err(_) = map.insert(key, 7) { return 58; }
+    match to_value(&Wrapped::Values(map), &mut doc) { Err(Error::InvalidSchema) => 0, _ => 59 }
 }

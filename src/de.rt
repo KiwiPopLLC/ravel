@@ -6,6 +6,11 @@ pub trait Deserialize: Drop {
 
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error>;
 
+    /// Decode the record part of an internally tagged object.
+    fn deserialize_tagged<D: Deserializer>(_input: &D, _tag: Text) -> Result<Self, Error> {
+        Err(Error::InvalidSchema)
+    }
+
     /// Structs look up their own fields in the parent. Maps override this
     /// to collect only the keys left after named fields and aliases.
     fn deserialize_flattened<D: Deserializer, const F: usize>(
