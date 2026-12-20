@@ -1,0 +1,71 @@
+#![dialect(Rust)]
+use ravel::{BorrowDeserialize, BorrowedExt, Deserialize, Deserializer, Document, Error, Serialize,
+    Serializer, to_value, from_value};
+
+#[derive(Serialize, BorrowDeserialize)]
+#[ravel(deny_unknown_fields, rename_all = "camelCase")]
+struct Envelope<'a> {
+    #[ravel(alias = "previous")]
+    display_name: &'a str,
+    #[ravel(default = 1)]
+    priority: u32,
+    #[ravel(default = "absent")]
+    hint: &'a str,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Renamed {
+    #[ravel(rename_serializing = "now", rename_deserializing = "before")]
+    number: u32,
+}
+
+#[derive(Serialize, Deserialize)]
+#[ravel(with = checked)]
+struct Percent(u8);
+
+mod checked {
+    #![dialect(Rattle)]
+    use super::Percent;
+    use ravel::{Deserializer, Error, Serializer};
+
+    pub fn serialize<S: Serializer>(value: &Percent, out: &mut S) -> Result<(), Error> {
+        if value.0 > 100 { return Err(Error::Number); }
+        out.serialize_u64(value.0 as u64)
+    }
+    pub fn deserialize<D: Deserializer>(input: &D) -> Result<Percent, Error> {
+        match input.as_u64() {
+            Ok(n) if n <= 100 => Ok(Percent(n as u8)),
+            _ => Err(Error::Number),
+        }
+    }
+}
+
+pub fn run() -> u8 {
+    let mut doc = Document::<24, 256>::new();
+    if let Err(_) = doc.serialize_map() { return 1; }
+    if let Err(_) = doc.serialize_text("previous") { return 2; }
+    if let Err(_) = doc.serialize_text("read") { return 3; }
+    if let Err(_) = doc.end() { return 4; }
+    let root = match doc.root() { Ok(v) => v, _ => return 5 };
+    let value = match root.decode_borrowed::<Envelope<'_>>() { Ok(v) => v, _ => return 6 };
+    if value.display_name != "read" || value.priority != 1 || value.hint != "absent" { return 7; }
+    let mut out = Document::<24, 256>::new();
+    if let Err(_) = to_value(&value, &mut out) { return 8; }
+    let output = match out.root() { Ok(v) => v, _ => return 9 };
+    if let Err(_) = output.get(b"displayName", 11) { return 10; }
+    if let Err(_) = to_value(&Renamed { number: 42 }, &mut doc) { return 11; }
+    let root = match doc.root() { Ok(v) => v, _ => return 12 };
+    if let Err(_) = root.get(b"now", 3) { return 13; }
+    match root.decode::<Renamed>() { Err(Error::MissingKey) => {}, _ => return 14 }
+    match root.decode_borrowed::<Envelope<'_>>() { Err(Error::UnknownField(_)) => {}, _ => return 15 }
+    if let Err(_) = to_value(&Percent(100), &mut doc) { return 16; }
+    let value: Result<Percent, Error> = from_value(&doc);
+    match value { Ok(Percent(100)) => {}, _ => return 17 }
+    match to_value(&Percent(101), &mut doc) { Err(Error::Number) => {}, _ => return 18 }
+    if let Err(_) = to_value(&(["one", "two"], 3u8), &mut doc) { return 19; }
+    let root = match doc.root() { Ok(v) => v, _ => return 20 };
+    match root.decode_borrowed::<([&str; 2], u8)>() {
+        Ok((words, 3)) => if words[0] != "one" || words[1] != "two" { return 21; }, _ => return 22,
+    }
+    0
+}

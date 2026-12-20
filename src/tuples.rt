@@ -10,6 +10,19 @@ macro_rules! tuple {
                 out.end()
             }
         }
+        impl<'a, $($ty: crate::BorrowDeserialize<'a>),+> crate::BorrowDeserialize<'a> for ($($ty,)+) {
+            fn borrow_deserialize<In: crate::Borrowed<'a>>(input: &In) -> Result<Self, Error> {
+                match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
+                if input.len() != $len { return Err(Error::Index); }
+                let mut pos = 0usize;
+                Ok(($({
+                    let v = match input.next_item(&mut pos) { Ok(v) => v, Err(e) => return Err(e) };
+                    match $ty::borrow_deserialize(&v) {
+                        Ok(value) => value, Err(e) => return Err(e),
+                    }
+                },)+))
+            }
+        }
         impl<$($ty: Deserialize),+> Deserialize for ($($ty,)+) {
             fn deserialize<In: Deserializer>(input: &In) -> Result<Self, Error> {
                 match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
