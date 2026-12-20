@@ -10,7 +10,6 @@ pub trait Borrowed<'a>: Deserializer {
     fn borrow_str(&self) -> Result<&'a str, Error> {
         match self.kind() { Kind::String => self.scalar_str(), _ => Err(Error::TypeMismatch) }
     }
-
 }
 
 pub trait BorrowedExt<'a>: Borrowed<'a> {
@@ -74,7 +73,7 @@ macro_rules! scalar {
     };
 }
 scalar!(bool, char, u8, u16, u32, u64, u128, usize, i8, i16, i32, i64, i128, isize,
-        f32, f64, crate::String, crate::Text, crate::Decimal);
+        f32, f64, crate::String, crate::Text, crate::Decimal, crate::ExactNumber, ());
 
 /// Compare each key against earlier siblings, without a depth or key size bound.
 pub(crate) fn unique_keys<'a, D: Borrowed<'a>>(object: &D) -> Result<(), Error> {
@@ -96,4 +95,24 @@ pub(crate) fn unique_keys<'a, D: Borrowed<'a>>(object: &D) -> Result<(), Error> 
         count += 1;
     }
     Ok(())
+}
+
+impl<'a, T: BorrowDeserialize<'a>, const N: usize> BorrowDeserialize<'a> for [T; N] {
+    fn borrow_deserialize<D: Borrowed<'a>>(input: &D) -> Result<Self, Error> {
+        match input.kind() { Kind::Array => {}, _ => return Err(Error::TypeMismatch) }
+        if input.len() != N { return Err(Error::Index); }
+        let mut slots: [Option<T>; N] = core::array::from_fn(|_| None);
+        let mut pos = 0usize;
+        let mut i = 0usize;
+        while i < N {
+            let child = match input.next_item(&mut pos) { Ok(v) => v, Err(e) => return Err(e) };
+            slots[i] = match T::borrow_deserialize(&child) {
+                Ok(v) => Some(v),
+                Err(e) => return Err(if input.detailed() { e.at_index(i) } else { e }),
+            };
+            i += 1;
+        }
+        // Every slot is populated exactly once before this conversion.
+        Ok(slots.map(|item| item.unwrap()))
+    }
 }

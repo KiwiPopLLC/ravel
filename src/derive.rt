@@ -4,6 +4,13 @@
 #[macro_export]
 #[macro_derive(attributes(ravel))]
 macro_rules! Serialize {
+    derive() (#[ravel(with = $adapter:ident)] $vis:vis $kind:ident $name:ident $($body:tt)*) => {
+        impl $crate::Serialize for $name {
+            fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
+                $adapter::serialize(self, out)
+            }
+        }
+    };
     derive() ($(#[ravel($($ctl:tt)*)])? $vis:vis struct $name:ident<$lt:lifetime> {
         $($(#[ravel($($option:tt)*)])? $fv:vis $field:ident: $ty:ty),* $(,)?
     }) => {
@@ -67,7 +74,7 @@ macro_rules! Serialize {
                 match self {
                     $($name::$variant $({ $($field,)* })? => {
                         let spec = $crate::record!(@tag_label names, $variant; $($($opt)*)?);
-                        $crate::record!(@try out.serialize_str(spec.name.bytes(), spec.name.len()));
+                        $crate::record!(@try out.serialize_str(spec.output_name().bytes(), spec.output_name().len()));
                         $($(
                             let member = $crate::record!(@try $crate::Names::new().convert(core::stringify!($field), false));
                             if key.same(&member) { return Err($crate::Error::InvalidSchema); }
@@ -117,6 +124,13 @@ macro_rules! Serialize {
 #[macro_export]
 #[macro_derive(attributes(ravel))]
 macro_rules! Deserialize {
+    derive() (#[ravel(with = $adapter:ident)] $vis:vis $kind:ident $name:ident $($body:tt)*) => {
+        impl $crate::Deserialize for $name {
+            fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
+                $adapter::deserialize(input)
+            }
+        }
+    };
     derive() (#[ravel(transparent)] $vis:vis struct $name:ident $(<$($param:ident),+>)? {
         $fv:vis $field:ident: $ty:ty $(,)?
     }) => {
@@ -311,7 +325,7 @@ macro_rules! record {
     };
     (@adj_tuple_write $v:ident $out:ident $body:ident $spec:ident $name:ident $variant:ident $(($id:ident $index:tt $ty:ty))+) => {
         if let $name::$variant($($id),+) = $v {
-            $crate::record!(@try $out.serialize_str($spec.name.bytes(), $spec.name.len()));
+            $crate::record!(@try $out.serialize_str($spec.output_name().bytes(), $spec.output_name().len()));
             $crate::record!(@try $out.serialize_str($body.bytes(), $body.len()));
             $crate::record!(@try $crate::SerializerExt::serialize_element($out, &($($id,)+)));
             return $out.end();
@@ -327,13 +341,13 @@ macro_rules! record {
     }};
     (@adjacent_write $v:ident, $out:ident, $body:ident, $spec:ident, $name:ident, $variant:ident) => {
         if let $name::$variant = $v {
-            $crate::record!(@try $out.serialize_str($spec.name.bytes(), $spec.name.len()));
+            $crate::record!(@try $out.serialize_str($spec.output_name().bytes(), $spec.output_name().len()));
             return $out.end();
         }
     };
     (@adjacent_write $v:ident, $out:ident, $body:ident, $spec:ident, $name:ident, $variant:ident ($ty:ty)) => {
         if let $name::$variant(value) = $v {
-            $crate::record!(@try $out.serialize_str($spec.name.bytes(), $spec.name.len()));
+            $crate::record!(@try $out.serialize_str($spec.output_name().bytes(), $spec.output_name().len()));
             $crate::record!(@try $out.serialize_str($body.bytes(), $body.len()));
             $crate::record!(@try $crate::SerializerExt::serialize_element($out, value));
             return $out.end();
@@ -341,7 +355,7 @@ macro_rules! record {
     };
     (@adjacent_write $v:ident, $out:ident, $body:ident, $spec:ident, $name:ident, $variant:ident { $($field:ident: $ty:ty),* }) => {
         if let $name::$variant { $($field,)* } = $v {
-            $crate::record!(@try $out.serialize_str($spec.name.bytes(), $spec.name.len()));
+            $crate::record!(@try $out.serialize_str($spec.output_name().bytes(), $spec.output_name().len()));
             $crate::record!(@try $out.serialize_str($body.bytes(), $body.len()));
             $crate::record!(@try $out.serialize_struct());
             $(
@@ -409,7 +423,7 @@ macro_rules! record {
     (@write_tuple $v:ident $out:ident $spec:ident $name:ident $variant:ident $(($id:ident $index:tt $ty:ty))+) => {
         if let $name::$variant($($id),+) = $v {
             $crate::record!(@try $out.serialize_map());
-            $crate::record!(@try $out.serialize_str($spec.name.bytes(), $spec.name.len()));
+            $crate::record!(@try $out.serialize_str($spec.output_name().bytes(), $spec.output_name().len()));
             $crate::record!(@try $crate::SerializerExt::serialize_element($out, &($($id,)+)));
             return $out.end();
         }
@@ -425,13 +439,13 @@ macro_rules! record {
 
     (@variant_write $v:ident, $out:ident, $spec:ident, $name:ident, $variant:ident) => {
         if let $name::$variant = $v {
-            return $out.serialize_str($spec.name.bytes(), $spec.name.len());
+            return $out.serialize_str($spec.output_name().bytes(), $spec.output_name().len());
         }
     };
     (@variant_write $v:ident, $out:ident, $spec:ident, $name:ident, $variant:ident ($ty:ty)) => {
         if let $name::$variant(value) = $v {
             if let Err(e) = $out.serialize_map() { return Err(e); }
-            if let Err(e) = $out.serialize_str($spec.name.bytes(), $spec.name.len()) { return Err(e); }
+            if let Err(e) = $out.serialize_str($spec.output_name().bytes(), $spec.output_name().len()) { return Err(e); }
             if let Err(e) = $crate::SerializerExt::serialize_element($out, value) { return Err(e); }
             return $out.end();
         }
@@ -439,7 +453,7 @@ macro_rules! record {
     (@variant_write $v:ident, $out:ident, $spec:ident, $name:ident, $variant:ident { $($field:ident: $ty:ty),* }) => {
         if let $name::$variant { $($field,)* } = $v {
             if let Err(e) = $out.serialize_map() { return Err(e); }
-            if let Err(e) = $out.serialize_str($spec.name.bytes(), $spec.name.len()) { return Err(e); }
+            if let Err(e) = $out.serialize_str($spec.output_name().bytes(), $spec.output_name().len()) { return Err(e); }
             if let Err(e) = $out.serialize_struct() { return Err(e); }
             $(
                 let key = $crate::record!(@bytes core::stringify!($field));
@@ -518,6 +532,14 @@ macro_rules! record {
     (@option $s:ident, rename = $key:expr) => {
         $s.name = $crate::record!(@try $crate::Names::new().convert($key, false))
     };
+    (@option $s:ident, rename_serializing = $key:expr) => {
+        $s.rename_output($crate::record!(@try $crate::Names::new().convert($key, false)))
+    };
+    (@option $s:ident, rename_deserializing = $key:expr) => {{
+        let original = *$s.output_name();
+        $s.rename_output(original);
+        $s.name = $crate::record!(@try $crate::Names::new().convert($key, false));
+    }};
     (@option $s:ident, alias = $key:expr) => {{
         let alias = $crate::record!(@try $crate::Names::new().convert($key, false));
         $crate::record!(@try $s.alias(alias))
@@ -559,7 +581,7 @@ macro_rules! record {
     (@write $n:ident, $out:ident, $owner:ident, $field:ident; $($opt:tt)*) => {{
         let spec = $crate::record!(@spec $n, $field; $($opt)*);
         if !spec.skip && !spec.skip_write && !$crate::record!(@omit $owner, $field; $($opt)*) {
-            $crate::record!(@try $out.serialize_str(spec.name.bytes(), spec.name.len()));
+            $crate::record!(@try $out.serialize_str(spec.output_name().bytes(), spec.output_name().len()));
             $crate::record!(@try $crate::record!(@encode $owner, $field, $out; $($opt)*));
         }
     }};
@@ -626,6 +648,10 @@ macro_rules! record {
             }
         }
     };
+    (@take $f:ident, $input:ident, $specs:ident, $ty:ty, [borrowed $lt:lifetime]; flatten $(,)?) => {{
+        let _ = $f.take();
+        $crate::record!(@try <$ty as $crate::BorrowDeserialize<$lt>>::borrow_deserialize($input))
+    }};
     (@take $f:ident, $input:ident, $specs:ident, $ty:ty, $mode:tt; flatten $(,)?) => {{
         let _ = $f.take();
         $crate::record!(@try <$ty as $crate::Deserialize>::deserialize_flattened($input, &$specs))
@@ -644,7 +670,7 @@ macro_rules! record {
     };
     (@scan [$f:ident $input:ident $specs:ident $ty:ty, $mode:tt] [$($opt:tt)*];) => {{
         let decoded = match $f.take() {
-            Some(value) => $crate::record!(@decode value, $ty; $($opt)*),
+            Some(value) => $crate::record!(@selected value, $ty, $mode; $($opt)*),
             None => $crate::record!(@fallback $ty, $mode; $($opt)*),
         };
         match decoded {
@@ -652,6 +678,28 @@ macro_rules! record {
             Err(e) => return Err($f.failure(e, &$specs, $input.detailed())),
         }
     }};
+    (@selected $v:ident, $ty:ty, [borrowed $lt:lifetime]; with = $m:ident $(, $($rest:tt)*)?) => {
+        $m::deserialize(&$v)
+    };
+    (@selected $v:ident, $ty:ty, [borrowed $lt:lifetime]; deserialize_with = $read:path $(, $($rest:tt)*)?) => {
+        $read(&$v)
+    };
+    (@selected $v:ident, $ty:ty, [borrowed $lt:lifetime]; $key:ident $(= $arg:expr)? $(, $($rest:tt)*)?) => {
+        $crate::record!(@selected $v, $ty, [borrowed $lt]; $($($rest)*)?)
+    };
+    (@selected $v:ident, $ty:ty, [borrowed $lt:lifetime];) => {
+        <$ty as $crate::BorrowDeserialize<$lt>>::borrow_deserialize(&$v)
+    };
+    (@selected $v:ident, $ty:ty, $mode:tt; $($opt:tt)*) => {
+        $crate::record!(@decode $v, $ty; $($opt)*)
+    };
+    (@fallback $ty:ty, [borrowed $lt:lifetime];) => { <$ty as $crate::BorrowDeserialize<$lt>>::missing() };
+    (@fallback $ty:ty, [borrowed $lt:lifetime]; with = $m:ident $(, $($rest:tt)*)?) => {
+        $crate::record!(@fallback $ty, [adapted]; $($($rest)*)?)
+    };
+    (@fallback $ty:ty, [borrowed $lt:lifetime]; deserialize_with = $read:path $(, $($rest:tt)*)?) => {
+        $crate::record!(@fallback $ty, [adapted]; $($($rest)*)?)
+    };
     (@fallback $ty:ty, $mode:tt; default = $init:expr $(, $($rest:tt)*)?) => { Ok($init) };
     (@fallback $ty:ty, $mode:tt; default $(, $($rest:tt)*)?) => { Ok(<$ty as core::default::Default>::default()) };
     (@fallback $ty:ty, [required $d:ident $f:ident]; with = $m:ident $(, $($rest:tt)*)?) => {
@@ -696,20 +744,18 @@ macro_rules! record {
 #[macro_export]
 #[macro_derive(attributes(ravel))]
 macro_rules! BorrowDeserialize {
-    derive() ($vis:vis struct $name:ident<$lt:lifetime> {
-        $($(#[ravel(rename = $rename:literal)])? $fv:vis $field:ident: $ty:ty),* $(,)?
+    derive() ($(#[ravel($($ctl:tt)*)])? $vis:vis struct $name:ident<$lt:lifetime> {
+        $($(#[ravel($($opt:tt)*)])? $fv:vis $field:ident: $ty:ty),* $(,)?
     }) => {
         impl<$lt> $crate::BorrowDeserialize<$lt> for $name<$lt> {
             fn borrow_deserialize<D: $crate::Borrowed<$lt>>(input: &D) -> Result<Self, $crate::Error> {
-                match input.kind() { $crate::Kind::Object => {}, _ => return Err($crate::Error::TypeMismatch) }
+                let names = $crate::record!(@names $($($ctl)*)?);
+                let specs = [$($crate::record!(@spec names, $field; $($($opt)*)?),)*];
+                let mut fields = $crate::record!(@try $crate::read_fields(input, &specs, names.strict));
                 Ok($name {
-                    $($field: $crate::record!(@try $crate::BorrowedExt::borrow_field::<$ty>(input,
-                        $crate::BorrowDeserialize!(@name $field $($rename)?)
-                    )),)*
+                    $($field: $crate::record!(@take fields, input, specs, $ty, [borrowed $lt]; $($($opt)*)?),)*
                 })
             }
         }
     };
-    (@name $field:ident $rename:literal) => { $rename };
-    (@name $field:ident) => { core::stringify!($field) };
 }

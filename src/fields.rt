@@ -62,6 +62,7 @@ impl Names {
 
 pub struct FieldSpec {
     pub name: Text,
+    output: Option<Text>,
     aliases: [Option<Text>; 4],
     pub skip_read: bool,
     pub skip_write: bool,
@@ -71,8 +72,12 @@ pub struct FieldSpec {
 
 impl FieldSpec {
     pub fn new(name: Text) -> Self {
-        FieldSpec { name, aliases: [None; 4], skip_read: false, skip_write: false, skip: false, omit_none: false }
+        FieldSpec { name, output: None, aliases: [None; 4], skip_read: false, skip_write: false, skip: false, omit_none: false }
     }
+    pub fn output_name(&self) -> &Text {
+        match &self.output { Some(name) => name, None => &self.name }
+    }
+    pub fn rename_output(&mut self, name: Text) { self.output = Some(name); }
     pub fn alias(&mut self, name: Text) -> Result<(), Error> {
         let mut i = 0usize;
         while i < 4 {
