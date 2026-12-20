@@ -355,6 +355,10 @@ impl<'a, const E: usize, const B: usize> Deserializer for ValueRef<'a, E, B> {
         Ok(text)
     }
 
+    fn as_exact_number(&self) -> Result<crate::ExactNumber, Error> {
+        if !self.is_number() { return Err(Error::TypeMismatch); }
+        crate::ExactNumber::from_str(self.scalar_str()?)
+    }
     fn as_f32(&self) -> Result<f32, Error> {
         let node = self.node();
         match node.kind { Kind::Number => {}, _ => return Err(Error::TypeMismatch) }
@@ -393,6 +397,16 @@ impl<'a, const E: usize, const B: usize> Deserializer for ValueRef<'a, E, B> {
 }
 
 impl<'a, const E: usize, const B: usize> ValueRef<'a, E, B> {
+    pub fn as_null(&self) -> Result<(), Error> {
+        if self.is_null() { Ok(()) } else { Err(Error::TypeMismatch) }
+    }
+    pub fn is_f64(&self) -> bool {
+        if !self.is_number() { return false; }
+        match self.scalar_str() {
+            Ok(s) => crate::exact::floating(s.as_bytes()) && self.as_f64().is_ok(),
+            Err(_) => false,
+        }
+    }
     pub fn is_null(&self) -> bool { match self.node().kind { Kind::Null => true, _ => false } }
     pub fn is_boolean(&self) -> bool { match self.node().kind { Kind::Bool => true, _ => false } }
     pub fn is_string(&self) -> bool { match self.node().kind { Kind::String => true, _ => false } }

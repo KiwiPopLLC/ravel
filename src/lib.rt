@@ -254,3 +254,5 @@ mod borrowed;
 pub use borrowed::{Borrowed, BorrowedExt, BorrowDeserialize};
 mod dynamic_set;
 pub use dynamic_set::DynamicSet;
+mod exact;
+pub use exact::ExactNumber;
