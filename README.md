@@ -2,6 +2,9 @@
 
 A format-independent serialization library for [Rattle](https://github.com/anthropics/rattle), inspired by [Serde’s data model](https://serde.rs/data-model.html). The bounded APIs require no runtime, allocator or I/O. [Ravel JSON](https://github.com/KiwiPopLLC/ravel-json) is one format adapter.
 
+See the [compatibility notes](PARITY.md) for the Rattle API choices,
+test coverage and proof boundaries.
+
 ## Derive both directions
 
 Import the traits and derive macros together. The [compiled examples](tests/derive.rt) cover named structs, including simple generic parameters, and enums. The [shape tests](tests/shapes.rt) show how to mix unit, newtype and named variants.
@@ -45,8 +48,13 @@ or `skip` to disable one or both wire directions. Trying to write a
 disabled variant reports `UnknownVariant`. A disabled read tag follows
 the ordinary unknown-tag policy.
 
-- `#[ravel(tag = "kind")]` supports unit and named variants. A variant
-  `Move { x: 1 }` becomes `{"kind":"Move","x":1}`.
+- `#[ravel(tag = "kind")]` supports unit and named variants, plus a single
+  payload containing a derived record, `Map` or `DynamicMap`. A variant
+  `Move { x: 1 }` becomes `{"kind":"Move","x":1}`. A wrapped record
+  contributes its fields at the same level. The decoder excludes the tag
+  before checking the record's own unknown-field policy. A collision with
+  the tag name or a read alias returns `InvalidSchema`. Wrapped records
+  with flattened fields require a custom adapter.
 - `#[ravel(tag = "type", content = "data")]` supports unit, newtype, tuple
   and named variants in the same enum. A unit omits the content key.
   A named variant puts its fields in an object under that key.
@@ -374,13 +382,11 @@ doubling, and the refusal to grow beyond the signed pointer-size limit.
 The full theorem still needs proofs of the raw pointer, slice and mapping
 operations in [Growable](src/growing.rt).
 
-
-Additional focused theorem and typing checks pass for `--only standard-`
-and `--only dynamic-impl-DynamicValue` under the declared contracts.
-The [standard type tests](tests/parity.rt) cover omitted fields, explicit
-null, non-BMP characters and rejection of multiple scalars.
-
-
-Focused checks with `--only visit- --only number-scan_number --only fields-impl-FieldSpec`
-cover visitor access, slice number scanning and field selection under
-the declared contracts.
+Additional focused checks use `--only standard-`, `--only visit-`,
+`--only borrowed-Borrowed`, `--only borrowed-unique_keys`,
+`--only fields-impl-Names`, `--only fields-impl-FieldSpec`,
+`--only number-` and `--only float-parse-`. These check the selected
+functions and their callees under the declared contracts. The generated
+[enum](tests/enums.rt) and [record](tests/templates.rt) implementations
+can also be checked by treating each test module as a separate crate
+against the Ravel interface and contracts.

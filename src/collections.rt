@@ -131,6 +131,10 @@ impl<T: Serialize, const N: usize> Serialize for Map<T, N> {
 }
 
 impl<T: Serialize, const N: usize> crate::SerializeFields for Map<T, N> {
+    fn check_tag(&self, tag: &crate::Text) -> Result<(), Error> {
+        if let Ok(_) = self.get(tag) { return Err(Error::InvalidSchema); }
+        Ok(())
+    }
     fn serialize_fields<S: Serializer>(&self, s: &mut S) -> Result<(), Error> {
         let mut i = 0usize;
         while i < self.len() {
@@ -146,6 +150,10 @@ impl<T: Serialize, const N: usize> crate::SerializeFields for Map<T, N> {
 impl<T: Deserialize, const N: usize> Deserialize for Map<T, N> {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
         Self::deserialize_flattened(input, &[])
+    }
+
+    fn deserialize_tagged<D: Deserializer>(input: &D, tag: crate::Text) -> Result<Self, Error> {
+        Self::deserialize_flattened(input, &[crate::FieldSpec::new(tag)])
     }
 
     fn deserialize_flattened<D: Deserializer, const F: usize>(
