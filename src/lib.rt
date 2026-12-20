@@ -222,14 +222,14 @@ mod float;
 mod data;
 mod ser;
 mod de;
-pub use number::{number_end, Decimal};
+pub use number::{number_end, scan_number, Decimal};
 pub use data::{Document, Kind, ValueRef, Children};
 pub use ser::{SerializeFields, Serialize, SerializerExt, Serializer, Optional, to_value};
 pub use de::{Deserialize, DeserializerExt, Deserializer, from_value};
 
 mod integers;
 mod visit;
-pub use visit::{Visitor, SeqAccess, MapAccess};
+pub use visit::{Visitor, SeqAccess, MapAccess, DeserializeSeed, IgnoredAny};
 mod collections;
 pub use collections::{Sequence, Map};
 mod derive;

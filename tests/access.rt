@@ -48,11 +48,15 @@ pub fn test() -> u8 {
     match root.get(b"a", 1) { Err(Error::DuplicateKey) => {}, _ => return 69 }
     let n: i32 = match root.deserialize_any(&mut sum) { Ok(v) => v, Err(_) => return 70 };
     if n != -5 { return 71; }
+    let mut seed = Accumulate { sum: 100 };
+    match root.deserialize_any(&mut seed) { Ok(95) => {}, _ => return 106 }
 
     if let Err(_) = to_value(&[11i8, -5, 7], &mut doc) { return 72; }
     let array = match doc.root() { Ok(v) => v, Err(_) => return 73 };
     let m: i32 = match array.deserialize_any(&mut sum) { Ok(v) => v, Err(_) => return 74 };
     if m != 13 { return 75; }
+    match array.deserialize_any(&mut seed) { Ok(108) => {}, _ => return 107 }
+    match ravel::IgnoredAny::deserialize(&array) { Ok(_) => {}, _ => return 108 }
     let first = match array.get_index(0) { Ok(v) => v, Err(_) => return 76 };
     let scalar: i32 = match first.deserialize_any(&mut sum) { Ok(v) => v, Err(_) => return 77 };
     if scalar != 11 { return 78; }
@@ -92,4 +96,40 @@ fn collections() -> u8 {
     let bytes = match back.get(&key) { Ok(v) => v, Err(_) => return 100 };
     if bytes[0] != 1 || bytes[1] != 2 || bytes[2] != 255 { return 101; }
     0
+}
+
+struct Accumulate { sum: i32 }
+
+impl ravel::DeserializeSeed<i32> for Accumulate {
+    fn deserialize<D: Deserializer>(&mut self, input: &D) -> Result<i32, Error> {
+        let n = match i32::deserialize(input) { Ok(n) => n, Err(e) => return Err(e) };
+        self.sum += n;
+        Ok(self.sum)
+    }
+}
+
+impl Visitor<i32> for Accumulate {
+    fn visit_seq<D: Deserializer>(&mut self, seq: &mut SeqAccess<'_, D>) -> Result<i32, Error> {
+        loop {
+            match seq.next_element_seed(self) {
+                Ok(Optional::None) => return Ok(self.sum),
+                Ok(Optional::Some(_)) => {},
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
+    fn visit_map<D: Deserializer>(&mut self, map: &mut MapAccess<'_, D>) -> Result<i32, Error> {
+        if let Ok(_) = map.next_value::<u32>() { return Err(Error::Index); }
+        loop {
+            match map.next_key::<Text>() {
+                Ok(Optional::None) => return Ok(self.sum),
+                Ok(Optional::Some(_)) => {},
+                Err(e) => return Err(e),
+            }
+            if let Ok(_) = map.next_key::<Text>() { return Err(Error::Index); }
+            if let Ok(_) = map.next_value::<bool>() { return Err(Error::Index); }
+            if let Err(e) = map.next_value_seed(self) { return Err(e); }
+        }
+    }
 }

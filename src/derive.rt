@@ -4,6 +4,22 @@
 #[macro_export]
 #[macro_derive(attributes(ravel))]
 macro_rules! Serialize {
+    derive() (#[ravel(transparent)] $vis:vis struct $name:ident $(<$($param:ident),+>)? {
+        $fv:vis $field:ident: $ty:ty $(,)?
+    }) => {
+        impl $(<$($param: $crate::Serialize),+>)? $crate::Serialize for $name $(<$($param),+>)? {
+            fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
+                $crate::SerializerExt::serialize_element(out, &self.$field)
+            }
+        }
+    };
+    derive() ($vis:vis struct $name:ident;) => {
+        impl $crate::Serialize for $name {
+            fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
+                out.serialize_unit()
+            }
+        }
+    };
     derive() (#[ravel(untagged)] $vis:vis enum $name:ident {
         $($variant:ident($ty:ty)),+ $(,)?
     }) => {
@@ -16,7 +32,7 @@ macro_rules! Serialize {
         }
     };
     derive() (#[ravel(tag = $tag:expr, content = $content:expr)] $vis:vis enum $name:ident {
-        $($variant:ident($ty:ty)),+ $(,)?
+        $($variant:ident $(($payload:ty))? $({ $($field:ident: $ty:ty),* $(,)? })?),+ $(,)?
     }) => {
         impl $crate::Serialize for $name {
             fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
@@ -25,15 +41,9 @@ macro_rules! Serialize {
                 if key.same(&body) { return Err($crate::Error::InvalidSchema); }
                 $crate::record!(@try out.serialize_map());
                 $crate::record!(@try out.serialize_str(key.bytes(), key.len()));
-                match self {
-                    $($name::$variant(value) => {
-                        let label = $crate::record!(@bytes core::stringify!($variant));
-                        $crate::record!(@try out.serialize_str(&label.0, label.1));
-                        $crate::record!(@try out.serialize_str(body.bytes(), body.len()));
-                        $crate::record!(@try $crate::SerializerExt::serialize_element(out, value));
-                    },)+
-                }
-                out.end()
+                $($crate::record!(@adjacent_write self, out, body, $name, $variant
+                    $(($payload))? $({ $($field: $ty),* })?);)+
+                Err($crate::Error::UnknownVariant)
             }
         }
     };
@@ -111,8 +121,8 @@ macro_rules! Serialize {
             }
         }
     };
-    derive() ($vis:vis struct $name:ident ($fv:vis $ty:ty);) => {
-        impl $crate::Serialize for $name {
+    derive() ($vis:vis struct $name:ident $(<$($param:ident),+>)? ($fv:vis $ty:ty $(,)?);) => {
+        impl $(<$($param: $crate::Serialize),+>)? $crate::Serialize for $name $(<$($param),+>)? {
             fn serialize<S: $crate::Serializer>(&self, out: &mut S) -> Result<(), $crate::Error> {
                 $crate::SerializerExt::serialize_element(out, &self.0)
             }
@@ -134,6 +144,26 @@ macro_rules! Serialize {
 #[macro_export]
 #[macro_derive(attributes(ravel))]
 macro_rules! Deserialize {
+    derive() (#[ravel(transparent)] $vis:vis struct $name:ident $(<$($param:ident),+>)? {
+        $fv:vis $field:ident: $ty:ty $(,)?
+    }) => {
+        impl $(<$($param: $crate::Deserialize),+>)? $crate::Deserialize for $name $(<$($param),+>)? {
+            fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
+                match <$ty as $crate::Deserialize>::deserialize(input) {
+                    Ok(value) => Ok($name { $field: value }), Err(e) => Err(e),
+                }
+            }
+        }
+    };
+    derive() ($vis:vis struct $name:ident;) => {
+        impl $crate::Deserialize for $name {
+            fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
+                match <() as $crate::Deserialize>::deserialize(input) {
+                    Ok(()) => Ok($name), Err(e) => Err(e),
+                }
+            }
+        }
+    };
     derive() (#[ravel(untagged)] $vis:vis enum $name:ident {
         $($variant:ident($ty:ty)),+ $(,)?
     }) => {
@@ -149,7 +179,7 @@ macro_rules! Deserialize {
         }
     };
     derive() (#[ravel(tag = $tag:expr, content = $content:expr)] $vis:vis enum $name:ident {
-        $($variant:ident($ty:ty)),+ $(,)?
+        $($variant:ident $(($payload:ty))? $({ $($field:ident: $ty:ty),* $(,)? })?),+ $(,)?
     }) => {
         impl $crate::Deserialize for $name {
             fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
@@ -160,8 +190,8 @@ macro_rules! Deserialize {
                 let label = $crate::record!(@try node.as_str());
                 $(
                     if $crate::record!(@matches label, $variant) {
-                        let item = $crate::record!(@try input.get(body.bytes(), body.len()));
-                        return Ok($name::$variant($crate::record!(@try <$ty as $crate::Deserialize>::deserialize(&item))));
+                        $crate::record!(@adjacent_read input, body, $name, $variant
+                            $(($payload))? $({ $($field: $ty),* })?);
                     }
                 )+
                 Err($crate::Error::UnknownVariant)
@@ -242,8 +272,8 @@ macro_rules! Deserialize {
             }
         }
     };
-    derive() ($vis:vis struct $name:ident ($fv:vis $ty:ty);) => {
-        impl $crate::Deserialize for $name {
+    derive() ($vis:vis struct $name:ident $(<$($param:ident),+>)? ($fv:vis $ty:ty $(,)?);) => {
+        impl $(<$($param: $crate::Deserialize),+>)? $crate::Deserialize for $name $(<$($param),+>)? {
             fn deserialize<D: $crate::Deserializer>(input: &D) -> Result<Self, $crate::Error> {
                 match <$ty as $crate::Deserialize>::deserialize(input) {
                     Ok(v) => Ok($name(v)), Err(e) => Err(e),
@@ -281,6 +311,55 @@ macro_rules! Deserialize {
 
 #[macro_export]
 macro_rules! record {
+    (@adjacent_write $v:ident, $out:ident, $body:ident, $name:ident, $variant:ident) => {
+        if let $name::$variant = $v {
+            let tag = $crate::record!(@bytes core::stringify!($variant));
+            $crate::record!(@try $out.serialize_str(&tag.0, tag.1));
+            return $out.end();
+        }
+    };
+    (@adjacent_write $v:ident, $out:ident, $body:ident, $name:ident, $variant:ident ($ty:ty)) => {
+        if let $name::$variant(value) = $v {
+            let tag = $crate::record!(@bytes core::stringify!($variant));
+            $crate::record!(@try $out.serialize_str(&tag.0, tag.1));
+            $crate::record!(@try $out.serialize_str($body.bytes(), $body.len()));
+            $crate::record!(@try $crate::SerializerExt::serialize_element($out, value));
+            return $out.end();
+        }
+    };
+    (@adjacent_write $v:ident, $out:ident, $body:ident, $name:ident, $variant:ident { $($field:ident: $ty:ty),* }) => {
+        if let $name::$variant { $($field,)* } = $v {
+            let tag = $crate::record!(@bytes core::stringify!($variant));
+            $crate::record!(@try $out.serialize_str(&tag.0, tag.1));
+            $crate::record!(@try $out.serialize_str($body.bytes(), $body.len()));
+            $crate::record!(@try $out.serialize_struct());
+            $(
+                let key = $crate::record!(@bytes core::stringify!($field));
+                $crate::record!(@try $out.serialize_str(&key.0, key.1));
+                $crate::record!(@try $crate::SerializerExt::serialize_element($out, $field));
+            )*
+            $crate::record!(@try $out.end());
+            return $out.end();
+        }
+    };
+    (@adjacent_read $input:ident, $body:ident, $name:ident, $variant:ident) => {{
+        match $input.get($body.bytes(), $body.len()) {
+            Err($crate::Error::MissingKey) => {},
+            Err(e) => return Err(e),
+            Ok(item) => { $crate::record!(@try <() as $crate::Deserialize>::deserialize(&item)); }
+        }
+        return Ok($name::$variant);
+    }};
+    (@adjacent_read $input:ident, $body:ident, $name:ident, $variant:ident ($ty:ty)) => {{
+        let item = $crate::record!(@try $input.get($body.bytes(), $body.len()));
+        return Ok($name::$variant($crate::record!(@try <$ty as $crate::Deserialize>::deserialize(&item))));
+    }};
+    (@adjacent_read $input:ident, $body:ident, $name:ident, $variant:ident { $($field:ident: $ty:ty),* }) => {{
+        let item = $crate::record!(@try $input.get($body.bytes(), $body.len()));
+        match item.kind() { $crate::Kind::Object => {}, _ => return Err($crate::Error::TypeMismatch) }
+        return Ok($name::$variant { $($field: $crate::record!(@read item, $field: $ty;),)* });
+    }};
+
     (@variant_write $v:ident, $out:ident, $name:ident, $variant:ident) => {
         if let $name::$variant = $v {
             let tag = $crate::record!(@bytes core::stringify!($variant));

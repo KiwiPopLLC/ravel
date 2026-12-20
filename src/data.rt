@@ -1,7 +1,7 @@
 #![dialect(Rust)]
 //! A bounded document stores each value once, in preorder. Each opening
 //! token also points past its subtree, so skipping a subtree is constant time.
-use crate::{Error, Text, Serializer, Deserializer, number_end, utf8_error};
+use crate::{Error, Text, Serializer, Deserializer, utf8_error};
 use crate::number::magnitude;
 
 #[derive(Clone, Copy)]
@@ -78,8 +78,8 @@ impl<const E: usize, const B: usize> Document<E, B> {
         Ok(())
     }
 
-    fn scalar<const N: usize>(&mut self, kind: Kind, bytes: &[u8; N], len: usize) -> Result<(), Error> {
-        if len > N || len > B - self.used { return Err(Error::Capacity); }
+    fn scalar(&mut self, kind: Kind, bytes: &[u8], len: usize) -> Result<(), Error> {
+        if len > bytes.len() || len > B - self.used { return Err(Error::Capacity); }
         if let Err(e) = self.append(kind, self.used, len) { return Err(e); }
         let mut i = 0usize;
         while i < len {
@@ -106,16 +106,9 @@ impl<const E: usize, const B: usize> Serializer for Document<E, B> {
     }
 
     fn serialize_text(&mut self, value: &str) -> Result<(), Error> {
-        if value.len() > B - self.used { return Err(Error::Capacity); }
-        if let Err(e) = self.append(Kind::String, self.used, value.len()) { return Err(e); }
-        let mut i = 0usize;
-        while i < value.len() {
-            self.bytes[self.used] = value.as_bytes()[i];
-            self.used += 1;
-            i += 1;
-        }
-        Ok(())
+        self.scalar(Kind::String, value.as_bytes(), value.len())
     }
+
     fn serialize_unit(&mut self) -> Result<(), Error> { self.append(Kind::Null, 0, 0) }
 
     fn serialize_bool(&mut self, value: bool) -> Result<(), Error> {
@@ -130,11 +123,16 @@ impl<const E: usize, const B: usize> Serializer for Document<E, B> {
     }
 
     fn serialize_number<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), Error> {
-        match number_end(bytes, 0, len) {
-            Ok(n) => if n != len { return Err(Error::Number); },
+        if len > N { return Err(Error::Number); }
+        self.serialize_number_slice(&bytes[..len])
+    }
+
+    fn serialize_number_slice(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        match crate::scan_number(bytes, 0, bytes.len()) {
+            Ok(n) => if n != bytes.len() { return Err(Error::Number); },
             Err(_) => return Err(Error::Number),
         }
-        self.scalar(Kind::Number, bytes, len)
+        self.scalar(Kind::Number, bytes, bytes.len())
     }
 
     fn serialize_seq(&mut self) -> Result<(), Error> {

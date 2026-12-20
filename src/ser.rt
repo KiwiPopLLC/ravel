@@ -37,6 +37,14 @@ pub trait Serializer {
     fn serialize_unit(&mut self) -> Result<(), Error>;
     fn serialize_bool(&mut self, value: bool) -> Result<(), Error>;
     fn serialize_str<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), Error>;
+    fn serialize_number_slice(&mut self, token: &[u8]) -> Result<(), Error> {
+        if token.len() > 128 { return Err(Error::Capacity); }
+        let mut bytes = [0u8; 128];
+        let mut i = 0usize;
+        while i < token.len() { bytes[i] = token[i]; i += 1; }
+        self.serialize_number(&bytes, token.len())
+    }
+
     fn serialize_number<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), Error>;
     fn serialize_seq(&mut self) -> Result<(), Error>;
     fn serialize_map(&mut self) -> Result<(), Error>;

@@ -21,11 +21,17 @@ Field order determines write order. On read, fields are selected by name, unknow
 
 ### Additional derive shapes
 
+Use `#[ravel(transparent)]` on a named one-field struct to encode just
+the inner value. It can be generic, as can a one-field tuple struct. A
+unit struct uses the null representation.
+
 Use one representation per enum. See [the shape tests](tests/shapes.rt).
 
 - `#[ravel(tag = "kind")]` supports unit and named variants. A variant
   `Move { x: 1 }` becomes `{"kind":"Move","x":1}`.
-- `#[ravel(tag = "type", content = "data")]` supports newtype variants.
+- `#[ravel(tag = "type", content = "data")]` supports unit, newtype
+  and named variants in the same enum. A unit omits the content key.
+  A named variant puts its fields in an object under that key.
   `Count(3)` becomes `{"type":"Count","data":3}`.
 - `#[ravel(untagged)]` supports newtype variants. The first variant that
   decodes the input wins. If none match, decoding returns `UnknownVariant`.
@@ -113,6 +119,8 @@ fn round_trip() -> Result<(i32, Optional<u8>), Error> {
 - `OwnedValue<E, B>` copies an arbitrary subtree, including exact number spelling, into independent document storage. Its default serializes as null. Reserve at least one event for `root()`. A custom decoder must implement `Deserializer::replay` to support owned dynamic fields.
 - `ValueRef::as_array()` and `as_object()` return forward cursors with `next_as` and `next_entry`. `lookup` distinguishes missing from null. `decode` reads a typed subtree. `validate_unique` checks all nested keys without recursion and takes quadratic time in the width of each object. Plain lookup rejects ambiguity only for the requested key. Custom decoders may override `next_item` and `next_pair` to avoid indexed traversal. Start each position at zero and use it only with the original container.
 - `deserialize_any` dispatches to `Visitor`. `SeqAccess::next_element` and `MapAccess::next_entry` return typed values until `Optional::None`. The visitor decides how many entries to consume.
+- For heterogeneous input, call `next_key` and select the type for `next_value` after reading the key. Finish the pending value before requesting another key. A failed value decode leaves that value available. Use `IgnoredAny` to skip a subtree.
+- Implement `DeserializeSeed<T>` to retain state while decoding. The cursor methods `next_element_seed`, `next_entry_seed`, `next_key_seed` and `next_value_seed` take mutable seeds. Changes a seed makes to its state survive errors. See the [visitor tests](tests/access.rt).
 - Integer reads reject fractional or exponent tokens and check the target range. `serialize_number` accepts an exact decimal representation with optional fraction and exponent. It preserves every digit, including numbers outside the 64-bit range.
 
 ### Wide integers
@@ -181,7 +189,9 @@ in a derived record. Decoding uses the source format's subtree replay.
 formats to read beyond the default `Text` limit.
 
 A dynamic subtree serializes iteratively. Implement `Serializer::serialize_scalar`
-for tokens longer than the default 128-byte scratch buffer. Use `byte(i)`
+for tokens longer than the default 128-byte scratch buffer. Implement
+`serialize_number_slice` to handle long tokens from a runtime-sized byte
+slice. Validate the entire token using `scan_number`. Use `byte(i)`
 for individual decoded string or exact numeric bytes. Dynamic documents
 and the JSON writer accept long tokens. Discard a document after an
 allocation failure. Dropping it releases the mappings without recursion.
@@ -236,3 +246,8 @@ Additional focused theorem and typing checks pass for `--only standard-`
 and `--only dynamic-impl-DynamicValue` under the declared contracts.
 The [standard type tests](tests/parity.rt) cover omitted fields, explicit
 null, non-BMP characters and rejection of multiple scalars.
+
+
+Focused checks with `--only visit- --only number-scan_number --only fields-impl-FieldSpec`
+cover visitor access, slice number scanning and field selection under
+the declared contracts.

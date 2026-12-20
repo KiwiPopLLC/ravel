@@ -44,7 +44,7 @@ impl DynamicDocument {
         Ok(())
     }
 
-    fn scalar<const N: usize>(&mut self, kind: Kind, data: &[u8; N], len: usize) -> Result<(), Error> {
+    fn scalar(&mut self, kind: Kind, data: &[u8], len: usize) -> Result<(), Error> {
         let start = self.bytes.len();
         let mut i = 0usize;
         while i < len {
@@ -68,14 +68,9 @@ impl Serializer for DynamicDocument {
         self.append(node.kind, start, node.len)
     }
     fn serialize_text(&mut self, value: &str) -> Result<(), Error> {
-        let start = self.bytes.len();
-        let mut i = 0usize;
-        while i < value.len() {
-            if let Err(e) = self.bytes.push(value.as_bytes()[i]) { return Err(e); }
-            i += 1;
-        }
-        self.append(Kind::String, start, value.len())
+        self.scalar(Kind::String, value.as_bytes(), value.len())
     }
+
     fn serialize_unit(&mut self) -> Result<(), Error> { self.append(Kind::Null, 0, 0) }
     fn serialize_bool(&mut self, b: bool) -> Result<(), Error> {
         self.append(Kind::Bool, if b { 1 } else { 0 }, 0)
@@ -86,13 +81,19 @@ impl Serializer for DynamicDocument {
         if at != len { return Err(Error::InvalidUtf8(at)); }
         self.scalar(Kind::String, data, len)
     }
-    fn serialize_number<const N: usize>(&mut self, data: &[u8; N], len: usize) -> Result<(), Error> {
-        match crate::number_end(data, 0, len) {
-            Ok(end) => if end != len { return Err(Error::Number); },
+    fn serialize_number<const N: usize>(&mut self, bytes: &[u8; N], len: usize) -> Result<(), Error> {
+        if len > N { return Err(Error::Number); }
+        self.serialize_number_slice(&bytes[..len])
+    }
+
+    fn serialize_number_slice(&mut self, bytes: &[u8]) -> Result<(), Error> {
+        match crate::scan_number(bytes, 0, bytes.len()) {
+            Ok(n) => if n != bytes.len() { return Err(Error::Number); },
             Err(_) => return Err(Error::Number),
         }
-        self.scalar(Kind::Number, data, len)
+        self.scalar(Kind::Number, bytes, bytes.len())
     }
+
     fn serialize_seq(&mut self) -> Result<(), Error> { self.append(Kind::Array, self.parent, 0) }
     fn serialize_map(&mut self) -> Result<(), Error> { self.append(Kind::Object, self.parent, 0) }
     fn end(&mut self) -> Result<(), Error> {
