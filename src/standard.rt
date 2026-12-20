@@ -39,3 +39,148 @@ impl Deserialize for char {
         }
     }
 }
+
+use crate::{DeserializerExt, SerializerExt};
+use core::cmp::Reverse;
+use core::marker::PhantomData;
+use core::num::{Saturating, Wrapping};
+use core::ops::{Bound, Range, RangeFrom, RangeFull, RangeInclusive, RangeTo, RangeToInclusive};
+use core::time::Duration;
+
+macro_rules! transparent {
+    ($wrapper:ident) => {
+        impl<T: Serialize> Serialize for $wrapper<T> {
+            fn serialize<S: Serializer>(&self, out: &mut S) -> Result<(), Error> { self.0.serialize(out) }
+        }
+        impl<T: Deserialize> Deserialize for $wrapper<T> {
+            fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+                Ok($wrapper(T::deserialize(input)?))
+            }
+        }
+    };
+}
+transparent!(Reverse);
+transparent!(Wrapping);
+transparent!(Saturating);
+
+macro_rules! nonzero {
+    ($($wrapper:ident $int:ty),+) => {
+        $(impl Serialize for core::num::$wrapper {
+            fn serialize<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
+                self.get().serialize(out)
+            }
+        }
+        impl Deserialize for core::num::$wrapper {
+            fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+                let value = <$int as Deserialize>::deserialize(input)?;
+                match Self::new(value) { Some(v) => Ok(v), None => Err(Error::Number) }
+            }
+        })+
+    };
+}
+nonzero!(NonZeroU8 u8, NonZeroU16 u16, NonZeroU32 u32, NonZeroU64 u64,
+    NonZeroU128 u128, NonZeroUsize usize, NonZeroI8 i8, NonZeroI16 i16,
+    NonZeroI32 i32, NonZeroI64 i64, NonZeroI128 i128, NonZeroIsize isize);
+
+impl<T> Serialize for PhantomData<T> {
+    fn serialize<S: Serializer>(&self, out: &mut S) -> Result<(), Error> { out.serialize_unit() }
+}
+impl<T> Deserialize for PhantomData<T> {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        <() as Deserialize>::deserialize(input)?;
+        Ok(PhantomData)
+    }
+}
+
+impl Serialize for Duration {
+    fn serialize<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
+        out.serialize_struct()?;
+        out.serialize_field(b"secs", &self.as_secs())?;
+        out.serialize_field(b"nanos", &self.subsec_nanos())?;
+        out.end()
+    }
+}
+
+impl Deserialize for Duration {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        let (secs, nanos): (u64, u32) = match input.kind() {
+            Kind::Object => (input.field(b"secs")?, input.field(b"nanos")?),
+            Kind::Array => Deserialize::deserialize(input)?,
+            _ => return Err(Error::TypeMismatch),
+        };
+        if secs > u64::MAX - (nanos / 1000000000) as u64 { return Err(Error::Number); }
+        Ok(Duration::new(secs, nanos))
+    }
+}
+
+macro_rules! range {
+    ($range:ident, $($field:ident $key:literal),+) => {
+        impl<T: Serialize> Serialize for $range<T> {
+            fn serialize<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
+                out.serialize_struct()?;
+                $(out.serialize_field($key, &self.$field)?;)+
+                out.end()
+            }
+        }
+        impl<T: Deserialize> Deserialize for $range<T> {
+            fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+                Ok($range { $($field: input.field($key)?,)+ })
+            }
+        }
+    };
+}
+range!(Range, start b"start", end b"end");
+range!(RangeFrom, start b"start");
+range!(RangeTo, end b"end");
+range!(RangeToInclusive, end b"end");
+
+impl<T: Serialize> Serialize for RangeInclusive<T> {
+    fn serialize<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
+        out.serialize_struct()?;
+        out.serialize_field(b"start", self.start())?;
+        out.serialize_field(b"end", self.end())?;
+        out.end()
+    }
+}
+impl<T: Deserialize> Deserialize for RangeInclusive<T> {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        Ok(RangeInclusive::new(input.field(b"start")?, input.field(b"end")?))
+    }
+}
+
+impl Serialize for RangeFull {
+    fn serialize<S: Serializer>(&self, out: &mut S) -> Result<(), Error> { out.serialize_unit() }
+}
+impl Deserialize for RangeFull {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        <() as Deserialize>::deserialize(input)?;
+        Ok(RangeFull)
+    }
+}
+
+impl<T: Serialize> Serialize for Bound<T> {
+    fn serialize<S: Serializer>(&self, out: &mut S) -> Result<(), Error> {
+        match self {
+            Bound::Included(v) => out.serialize_newtype_variant(b"Included", v),
+            Bound::Excluded(v) => out.serialize_newtype_variant(b"Excluded", v),
+            Bound::Unbounded => out.serialize_unit_variant(b"Unbounded"),
+        }
+    }
+}
+impl<T: Deserialize> Deserialize for Bound<T> {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        let access = input.enum_access()?;
+        let tag = access.tag().as_str()?;
+        if tag.same(&crate::Text::from_bytes(b"Included", 8)?) {
+            return Ok(Bound::Included(access.decode()?));
+        }
+        if tag.same(&crate::Text::from_bytes(b"Excluded", 8)?) {
+            return Ok(Bound::Excluded(access.decode()?));
+        }
+        if tag.same(&crate::Text::from_bytes(b"Unbounded", 9)?) {
+            access.unit()?;
+            return Ok(Bound::Unbounded);
+        }
+        Err(Error::UnknownVariant)
+    }
+}

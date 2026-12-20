@@ -82,6 +82,10 @@ pub trait Deserializer: Drop {
 
 /// Separate generic helpers keep the proof dependencies between traits acyclic.
 pub trait DeserializerExt: Deserializer {
+    fn enum_access(&self) -> Result<crate::EnumAccess<'_, Self>, Error> {
+        crate::EnumAccess::new(self)
+    }
+
     fn deserialize_any<T, V: crate::Visitor<T>>(&self, visitor: &mut V) -> Result<T, Error> {
         crate::visit::dispatch(self, visitor)
     }
@@ -145,16 +149,16 @@ impl Deserialize for () {
 
 impl<T: Deserialize, X: Deserialize> Deserialize for Result<T, X> {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
-        match input.kind() { Kind::Object => {}, _ => return Err(Error::TypeMismatch) }
-        if input.len() != 1 { return Err(Error::TypeMismatch); }
-        match input.field(b"Ok") {
-            Ok(value) => return Ok(Ok(value)),
-            Err(Error::MissingKey) => {},
-            Err(e) => return Err(e),
+        let variant = match input.enum_access() { Ok(v) => v, Err(e) => return Err(e) };
+        let tag = match variant.tag().as_str() { Ok(v) => v, Err(e) => return Err(e) };
+        let key = match Text::from_bytes(b"Ok", 2) { Ok(v) => v, Err(e) => return Err(e) };
+        if tag.same(&key) {
+            return match variant.decode() { Ok(value) => Ok(Ok(value)), Err(e) => Err(e) };
         }
-        match input.field(b"Err") {
-            Ok(value) => Ok(Err(value)),
-            Err(e) => Err(e),
+        let key = match Text::from_bytes(b"Err", 3) { Ok(v) => v, Err(e) => return Err(e) };
+        if tag.same(&key) {
+            return match variant.decode() { Ok(value) => Ok(Err(value)), Err(e) => Err(e) };
         }
+        Err(Error::UnknownVariant)
     }
 }

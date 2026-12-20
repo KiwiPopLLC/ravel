@@ -27,7 +27,20 @@ pub trait Visitor<T> {
     fn visit_unit(&mut self) -> Result<T, Error> { Err(Error::TypeMismatch) }
     fn visit_bool(&mut self, value: bool) -> Result<T, Error> { Err(Error::TypeMismatch) }
     fn visit_str<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { Err(Error::TypeMismatch) }
-    fn visit_number<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_u64(&mut self, value: u64) -> Result<T, Error> { self.visit_u128(value as u128) }
+    fn visit_i64(&mut self, value: i64) -> Result<T, Error> { self.visit_i128(value as i128) }
+    fn visit_u128(&mut self, value: u128) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_i128(&mut self, value: i128) -> Result<T, Error> { Err(Error::TypeMismatch) }
+    fn visit_f64(&mut self, value: f64) -> Result<T, Error> { Err(Error::TypeMismatch) }
+
+    /// Override this method for an exact token or a custom numeric policy.
+    fn visit_number<D: Deserializer>(&mut self, input: &D) -> Result<T, Error> {
+        if let Ok(v) = input.as_u64() { return self.visit_u64(v); }
+        if let Ok(v) = input.as_i64() { return self.visit_i64(v); }
+        if let Ok(v) = input.as_u128() { return self.visit_u128(v); }
+        if let Ok(v) = input.as_i128() { return self.visit_i128(v); }
+        match input.as_f64() { Ok(v) => self.visit_f64(v), Err(e) => Err(e) }
+    }
     fn visit_seq<D: Deserializer>(&mut self, seq: &mut SeqAccess<'_, D>) -> Result<T, Error> {
         Err(Error::TypeMismatch)
     }
@@ -138,5 +151,55 @@ pub(crate) fn dispatch<'a, D: Deserializer + 'a, T, V: Visitor<T>>(input: &'a D,
             visitor.visit_map(&mut map)
         }
         Kind::End => Err(Error::Unbalanced),
+    }
+}
+
+/// Inspect an externally tagged enum without copying its tag or payload.
+#[derive(Drop)]
+pub struct EnumAccess<'a, D> {
+    source: &'a D,
+    pair: Option<(D, D)>,
+}
+
+impl<'a, D: Deserializer> EnumAccess<'a, D> {
+    pub(crate) fn new(input: &'a D) -> Result<Self, Error> {
+        let pair = match input.kind() {
+            Kind::String => None,
+            Kind::Object => {
+                if input.len() != 1 { return Err(Error::TypeMismatch); }
+                match input.get_entry(0) { Ok(pair) => Some(pair), Err(e) => return Err(e) }
+            }
+            _ => return Err(Error::TypeMismatch),
+        };
+        Ok(EnumAccess { source: input, pair })
+    }
+
+    pub fn tag(&self) -> &D {
+        match &self.pair { Some(pair) => &pair.0, None => self.source }
+    }
+
+    pub fn variant<T: Deserialize>(&self) -> Result<T, Error> { T::deserialize(self.tag()) }
+
+    pub fn variant_seed<T, S: DeserializeSeed<T>>(&self, seed: &mut S) -> Result<T, Error> {
+        seed.deserialize(self.tag())
+    }
+
+    pub fn payload(&self) -> Result<&D, Error> {
+        match &self.pair { Some(pair) => Ok(&pair.1), None => Err(Error::TypeMismatch) }
+    }
+
+    pub fn unit(&self) -> Result<(), Error> {
+        match &self.pair {
+            Some(pair) => <() as Deserialize>::deserialize(&pair.1),
+            None => Ok(()),
+        }
+    }
+
+    pub fn decode<T: Deserialize>(&self) -> Result<T, Error> {
+        match self.payload() { Ok(v) => T::deserialize(v), Err(e) => Err(e) }
+    }
+
+    pub fn decode_seed<T, S: DeserializeSeed<T>>(&self, seed: &mut S) -> Result<T, Error> {
+        match self.payload() { Ok(v) => seed.deserialize(v), Err(e) => Err(e) }
     }
 }

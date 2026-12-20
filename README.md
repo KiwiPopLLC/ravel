@@ -166,6 +166,25 @@ fn round_trip() -> Result<(i32, Optional<u8>), Error> {
 - Implement `DeserializeSeed<T>` to retain state while decoding. The cursor methods `next_element_seed`, `next_entry_seed`, `next_key_seed` and `next_value_seed` take mutable seeds. Changes a seed makes to its state survive errors. See the [visitor tests](tests/access.rt).
 - Integer reads reject fractional or exponent tokens and check the target range. `serialize_number` accepts an exact decimal representation with optional fraction and exponent. It preserves every digit, including numbers outside the 64-bit range.
 
+### Core types and enum access
+
+The [core type tests](tests/standard.rt) cover `Duration`, integer wrappers,
+ranges, bounds and results. `Duration` writes `secs` and `nanos` and also
+reads a pair. A carry beyond the largest duration returns `Error::Number`.
+Nonzero integer types reject zero. `Reverse`, `Wrapping` and `Saturating`
+share the inner representation. Ranges use their named endpoints. The
+full range and `PhantomData` use null.
+
+Use `enum_access()` to inspect the tag of a unit or single-entry external
+variant. `tag()` and `payload()` borrow the underlying views. Decode them
+with `variant` and `decode`, or supply state through `variant_seed` and
+`decode_seed`. Check a unit payload with `unit()`. Result decoding
+checks the tag before reading the value, even for optional payloads.
+
+The default `visit_number` tries unsigned and signed 64-bit integers, then
+128-bit integers and finally binary64. A selected callback's error is final.
+Override `visit_number` when exact spelling or a narrower policy matters.
+
 ### Wide integers
 
 Use native `i128` and `u128` fields with the derive macros. The default

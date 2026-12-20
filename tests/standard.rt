@@ -1,0 +1,61 @@
+#![dialect(Rust)]
+use core::ops::{Bound, Range, RangeInclusive};
+use core::num::{NonZeroU32, Saturating, Wrapping};
+use core::time::Duration;
+use core::cmp::Reverse;
+use ravel::{Document, Deserialize, DeserializerExt, Error, Visitor, to_value, from_value};
+
+struct Numeric;
+impl Visitor<u8> for Numeric {
+    fn visit_u128(&mut self, _: u128) -> Result<u8, Error> { Ok(1) }
+    fn visit_i128(&mut self, _: i128) -> Result<u8, Error> { Ok(2) }
+    fn visit_f64(&mut self, _: f64) -> Result<u8, Error> { Ok(3) }
+}
+
+pub fn run() -> u8 {
+    let mut doc = Document::<64, 256>::new();
+    let failed: Result<Option<u32>, bool> = Err(true);
+    if let Err(_) = to_value(&failed, &mut doc) { return 1; }
+    let copy: Result<Result<Option<u32>, bool>, Error> = from_value(&doc);
+    match copy { Ok(Err(true)) => {}, _ => return 2 }
+    let root = match doc.root() { Ok(v) => v, _ => return 3 };
+    let access = match root.enum_access() { Ok(v) => v, _ => return 4 };
+    if !access.tag().equals(b"Err", 3) { return 5; }
+    match access.decode::<bool>() { Ok(true) => {}, _ => return 6 }
+    let wrapped = (Wrapping(3u8), Saturating(4i32), Reverse(6i64), 42u32);
+    if let Err(_) = to_value(&wrapped, &mut doc) { return 7; }
+    let copy: Result<(Wrapping<u8>, Saturating<i32>, Reverse<i64>, NonZeroU32), Error> = from_value(&doc);
+    match copy {
+        Ok((Wrapping(3), Saturating(4), Reverse(6), id)) => if id.get() != 42 { return 8; },
+        _ => return 9,
+    }
+    if let Err(_) = to_value(&0u32, &mut doc) { return 10; }
+    let zero: Result<NonZeroU32, Error> = from_value(&doc);
+    match zero { Err(Error::Number) => {}, _ => return 11 }
+    let ranges = (2u32..7u32, 0i32..=3i32, Bound::Excluded(9u8), Bound::<u8>::Unbounded);
+    if let Err(_) = to_value(&ranges, &mut doc) { return 12; }
+    let copy: Result<(Range<u32>, RangeInclusive<i32>, Bound<u8>, Bound<u8>), Error> = from_value(&doc);
+    match copy {
+        Ok((a, b, Bound::Excluded(9), Bound::Unbounded)) => {
+            if a.start != 2 || a.end != 7 || *b.start() != 0 || *b.end() != 3 { return 13; }
+        }
+        _ => return 14,
+    }
+    if let Err(_) = to_value(&Duration::new(9, 34), &mut doc) { return 15; }
+    let d: Result<Duration, Error> = from_value(&doc);
+    match d { Ok(v) => if v.as_secs() != 9 || v.subsec_nanos() != 34 { return 16; }, _ => return 17 }
+    if let Err(_) = to_value(&(u64::MAX, 1000000000u32), &mut doc) { return 18; }
+    let overflow: Result<Duration, Error> = from_value(&doc);
+    match overflow { Err(Error::Number) => {}, _ => return 19 }
+    if let Err(_) = to_value(&(1u32, -9i32, 1.25f64, u128::MAX), &mut doc) { return 20; }
+    let root = match doc.root() { Ok(v) => v, _ => return 21 };
+    let mut items = match root.as_array() { Ok(v) => v, _ => return 22 };
+    let mut i = 0usize;
+    let expected = [1u8, 2, 3, 1];
+    while i < 4 {
+        let v = match items.next() { Ok(v) => v, _ => return 23 };
+        match v.deserialize_any(&mut Numeric) { Ok(n) => if n != expected[i] { return 24; }, _ => return 25 }
+        i += 1;
+    }
+    0
+}
