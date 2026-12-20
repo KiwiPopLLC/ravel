@@ -1,0 +1,41 @@
+#![dialect(Rust)]
+//! Standard core types share the existing scalar representation.
+use crate::{Deserialize, Deserializer, Error, Kind, Serialize, Serializer};
+
+impl<T: Serialize> Serialize for Option<T> {
+    fn is_none(&self) -> bool { match self { None => true, Some(_) => false } }
+
+    fn serialize<S: Serializer>(&self, output: &mut S) -> Result<(), Error> {
+        match self { Some(v) => v.serialize(output), None => output.serialize_unit() }
+    }
+}
+
+impl<T: Deserialize> Deserialize for Option<T> {
+    fn missing() -> Result<Self, Error> { Ok(None) }
+
+    fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> {
+        if let Kind::Null = input.kind() { return Ok(None); }
+        match T::deserialize(input) { Ok(v) => Ok(Some(v)), Err(e) => Err(e) }
+    }
+}
+
+impl Serialize for char {
+    fn serialize<S: Serializer>(&self, output: &mut S) -> Result<(), Error> {
+        let mut buf = [0u8; 4];
+        let n = self.encode_utf8(&mut buf).len();
+        output.serialize_str(&buf, n)
+    }
+}
+
+impl Deserialize for char {
+    fn deserialize<D: Deserializer>(input: &D) -> Result<char, Error> {
+        match input.kind() { Kind::String => {}, _ => return Err(Error::TypeMismatch) }
+        if input.len() == 0 || input.len() > 4 { return Err(Error::TypeMismatch); }
+        let mut buf = [0u8; 4];
+        let n = match input.copy_to(&mut buf) { Ok(n) => n, Err(e) => return Err(e) };
+        match core::str::first_char(&buf) {
+            Ok(c) => if c.len_utf8() == n { Ok(c) } else { Err(Error::TypeMismatch) },
+            Err(_) => Err(Error::InvalidUtf8(0)),
+        }
+    }
+}

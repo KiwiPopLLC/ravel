@@ -245,3 +245,4 @@ pub use growing::Growable;
 
 mod dynamic;
 pub use dynamic::{DynamicDocument, DynamicValue};
+mod standard;

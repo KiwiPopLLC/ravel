@@ -57,6 +57,8 @@ fn records() -> u8 {
 }
 
 pub fn run() -> u8 {
+    let status = standard();
+    if status != 0 { return status; }
     let code = records();
     if code != 0 { return code; }
     let mut doc = Document::<16, 256>::new();
@@ -81,4 +83,27 @@ pub fn run() -> u8 {
     if let Err(_) = to_value(&map, &mut doc) { return 231; }
     let copy: Map<Set<i32, 2>, 1> = match from_value(&doc) { Ok(v) => v, Err(_) => return 232 };
     match copy.entry(0) { Ok(pair) => if pair.1.contains(&1i32) { 0 } else { 233 }, _ => 234 }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Letter {
+    #[ravel(skip_serializing_if = "Option::is_none")]
+    value: Option<char>,
+}
+
+fn standard() -> u8 {
+    let mut doc = Document::<8, 32>::new();
+    if let Err(_) = to_value(&Letter { value: None }, &mut doc) { return 181; }
+    match doc.root() { Ok(v) => if v.len() != 0 { return 182; }, _ => return 183 }
+    let absent: Letter = match from_value(&doc) { Ok(v) => v, _ => return 184 };
+    if let Some(_) = absent.value { return 185; }
+    if let Err(_) = to_value(&Letter { value: Some('🦀') }, &mut doc) { return 186; }
+    let found: Letter = match from_value(&doc) { Ok(v) => v, _ => return 187 };
+    match found.value { Some('🦀') => {}, _ => return 188 }
+    let empty: Option<char> = None;
+    if let Err(_) = to_value(&empty, &mut doc) { return 189; }
+    match from_value(&doc) { Ok(None::<char>) => {}, _ => return 190 }
+    if let Err(_) = to_value(&"ab", &mut doc) { return 191; }
+    let invalid: Result<Option<char>, Error> = from_value(&doc);
+    match invalid { Err(Error::TypeMismatch) => 0, _ => 192 }
 }

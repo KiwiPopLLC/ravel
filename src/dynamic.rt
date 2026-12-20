@@ -108,6 +108,25 @@ impl<'a> DynamicValue<'a> {
     fn node(&self) -> Node { self.nodes[self.index] }
     fn at(&self, index: usize) -> Self { DynamicValue { nodes: self.nodes, bytes: self.bytes, index } }
     pub fn decode<T: Deserialize>(&self) -> Result<T, Error> { T::deserialize(self) }
+    pub fn is_null(&self) -> bool { match self.node().kind { Kind::Null => true, _ => false } }
+    pub fn is_boolean(&self) -> bool { match self.node().kind { Kind::Bool => true, _ => false } }
+    pub fn is_array(&self) -> bool { match self.node().kind { Kind::Array => true, _ => false } }
+    pub fn is_object(&self) -> bool { match self.node().kind { Kind::Object => true, _ => false } }
+    pub fn is_i64(&self) -> bool { match self.as_i64() { Ok(_) => true, _ => false } }
+    pub fn is_u64(&self) -> bool { match self.as_u64() { Ok(_) => true, _ => false } }
+    pub fn is_i128(&self) -> bool { match self.as_i128() { Ok(_) => true, _ => false } }
+    pub fn is_u128(&self) -> bool { match self.as_u128() { Ok(_) => true, _ => false } }
+    pub fn as_number(&self) -> Result<crate::Decimal, Error> { self.decode() }
+
+    /// Borrow an entire decoded string or number token without a fixed-size copy.
+    pub fn scalar_str(&self) -> Result<&'a str, Error> {
+        if !self.is_string() && !self.is_number() { return Err(Error::TypeMismatch); }
+        let n = self.node();
+        match core::str::from_utf8(&self.bytes[n.start..n.start + n.len]) {
+            Ok(text) => Ok(text), Err(_) => Err(Error::InvalidUtf8(0)),
+        }
+    }
+
     pub fn is_string(&self) -> bool { match self.node().kind { Kind::String => true, _ => false } }
     pub fn is_number(&self) -> bool { match self.node().kind { Kind::Number => true, _ => false } }
     pub fn byte(&self, i: usize) -> Result<u8, Error> {
