@@ -38,12 +38,12 @@ fn rounded(mut a: Big, mut b: Big, sticky: bool, format: Format) -> Result<u64, 
 }
 
 // Decimal and Document have already validated the complete token.
-pub(super) fn parse<const N: usize>(input: &[u8; N], start: usize, end: usize, format: Format)
+pub(super) fn parse(input: &[u8], start: usize, end: usize, format: Format)
     -> Result<u64, Error>
     requires { start < end }
-    requires { end ≤ N }
+    requires { end ≤ length input.now }
 {
-    if start >= end || end > N { return Err(Error::Number); }
+    if start >= end || end > input.len() { return Err(Error::Number); }
     if end - start > 1000000000 { return Err(Error::Capacity); }
     let mut pos = start;
     let mut sign = 0u64;

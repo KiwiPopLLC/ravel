@@ -16,8 +16,8 @@ const SINGLE: Format = Format {
     fraction: 23, bias: 127, sign: 2147483648, infinity: 2139095040,
 };
 
-pub(crate) fn read_f32<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> Result<f32, Error> {
-    if start >= end || end > N { return Err(Error::Number); }
+pub(crate) fn read_f32(bytes: &[u8], start: usize, end: usize) -> Result<f32, Error> {
+    if start >= end || end > bytes.len() { return Err(Error::Number); }
     match parse::parse(bytes, start, end, SINGLE) {
         Ok(bits) => Ok(f32::from_bits(bits as u32)),
         Err(e) => Err(e),
@@ -43,8 +43,8 @@ impl Deserialize for f32 {
     fn deserialize<D: Deserializer>(input: &D) -> Result<Self, Error> { input.as_f32() }
 }
 
-pub(crate) fn read_f64<const N: usize>(bytes: &[u8; N], start: usize, end: usize) -> Result<f64, Error> {
-    if start >= end || end > N { return Err(Error::Number); }
+pub(crate) fn read_f64(bytes: &[u8], start: usize, end: usize) -> Result<f64, Error> {
+    if start >= end || end > bytes.len() { return Err(Error::Number); }
     match parse::parse(bytes, start, end, DOUBLE) {
         Ok(bits) => Ok(f64::from_bits(bits)),
         Err(e) => Err(e),
